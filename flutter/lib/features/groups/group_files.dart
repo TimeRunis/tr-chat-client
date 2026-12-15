@@ -1,0 +1,288 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../application/chat_controller.dart';
+import '../../data/chat_api.dart';
+import '../../domain/models.dart';
+import '../../domain/timeline.dart';
+import '../../ui/controls.dart';
+import '../../ui/file_card.dart';
+import '../../ui/fast_scroll_view.dart';
+import '../../ui/media_tile.dart';
+import '../../ui/theme.dart';
+import '../chat/image_gallery.dart';
+import '../chat/thumbnail.dart';
+import '../conversations/time_label.dart';
+
+class GroupFiles extends StatefulWidget {
+  const GroupFiles(
+    this.chat,
+    this.timeline, {
+    super.key,
+    this.initialCategory = FileCategory.all,
+  });
+  final FileCategory initialCategory;
+  final ChatController chat;
+  final Timeline timeline;
+  @override
+  State<GroupFiles> createState() => _GroupFilesState();
+}
+
+class _FileList {
+  final items = <GroupFile>[];
+  String? cursor, error;
+  bool loaded = false, busy = false;
+  bool grid = true;
+}
+
+class _GroupFilesState extends State<GroupFiles> {
+  final lists = <FileCategory, _FileList>{};
+  late FileCategory category = widget.initialCategory;
+  ChatController get chat => widget.chat;
+  bool get local => chat.localOnly || !timeline.room.group;
+  late bool lastLocal = local;
+  late int recallCount;
+  Timeline get timeline => widget.timeline;
+  _FileList get current => lists.putIfAbsent(category, _FileList.new);
+  bool get media =>
+      category == FileCategory.image || category == FileCategory.video;
+
+  @override
+  void initState() {
+    super.initState();
+    lastLocal = local;
+    recallCount = timeline.recallCount;
+    chat.addListener(check);
+    load();
+  }
+
+  @override
+  void dispose() {
+    chat.removeListener(check);
+    super.dispose();
+  }
+
+  void check() {
+    if (!chat.repo.owns(timeline)) {
+      if (lists.isNotEmpty) setState(lists.clear);
+    } else if (lastLocal != local) {
+      lastLocal = local;
+      lists.clear();
+      load();
+    } else if (recallCount != timeline.recallCount) {
+      recallCount = timeline.recallCount;
+      setState(() {
+        for (final list in lists.values) {
+          list.items.removeWhere((item) => timeline.isRecalled(item.messageId));
+        }
+      });
+      if (current.items.isEmpty && current.cursor != null) load();
+    }
+  }
+
+  Future<void> load({bool refresh = false}) async {
+    final list = current;
+    if (list.busy || !chat.repo.owns(timeline)) return;
+    setState(() {
+      list.busy = true;
+      list.error = null;
+    });
+    try {
+      final page = await chat.groupFiles(
+        timeline,
+        category,
+        refresh ? null : list.cursor,
+      );
+      if (!mounted || !chat.repo.owns(timeline)) return;
+      if (refresh) list.items.clear();
+      list.items.addAll(
+        page.items.where((item) => !timeline.isRecalled(item.messageId)),
+      );
+      list.cursor = page.next;
+      list.loaded = true;
+    } on ChatError catch (e) {
+      list.error = e.message;
+    } finally {
+      if (mounted) setState(() => list.busy = false);
+    }
+  }
+
+  void select(int index) {
+    setState(() => category = FileCategory.values[index]);
+    if (!current.loaded) load();
+  }
+
+  void open(GroupFile item) => openAttachment(
+    context,
+    chat,
+    timeline,
+    item.messageId,
+    item.file,
+    files: current.items,
+    showGrid: (gallery) {
+      if (!mounted) return;
+      select(FileCategory.image.index);
+      setState(() => current.grid = true);
+      Navigator.pop(gallery);
+    },
+  );
+
+  Widget row(GroupFile item) {
+    final file = item.file;
+    return ListTile(
+      key: ValueKey(item.messageId),
+      onTap: () => open(item),
+      leading: Container(
+        width: 52,
+        height: 52,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: context.ui.soft,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: file.image || file.video
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  Thumbnail(
+                    chat,
+                    timeline,
+                    file,
+                    compact: true,
+                    messageId: item.messageId,
+                  ),
+                  if (file.video)
+                    const ColoredBox(
+                      color: Colors.black38,
+                      child: Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                ],
+              )
+            : const Icon(LucideIcons.file),
+      ),
+      title: Text(
+        file.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(
+        '${item.senderName} · ${readableSize(file.size)}',
+        style: context.ui.caption,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Text(listLabel(item.sent), style: context.ui.caption),
+    );
+  }
+
+  Widget content() {
+    if (!chat.repo.owns(timeline)) return const EmptyView('群聊已失效');
+    final list = current;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Tabs(const ['全部', '图片', '视频', '文件'], category.index, select),
+        ),
+        const Divider(),
+        if (list.error != null)
+          ErrorLine(
+            list.error!,
+            retry: () => load(refresh: list.cursor == null),
+          ),
+        Expanded(
+          child:
+              list.items.isEmpty &&
+                  list.loaded &&
+                  list.cursor == null &&
+                  !list.busy
+              ? EmptyView(
+                  local ? '本机暂无已缓存附件' : '暂无附件',
+                  icon: LucideIcons.folderOpen,
+                )
+              : FastScrollView(
+                  key: PageStorageKey((category, list.grid)),
+                  slivers: [
+                    if (media && list.grid)
+                      MediaGrid(
+                        count: list.items.length,
+                        builder: (_, i) {
+                          final item = list.items[i];
+                          final file = item.file;
+                          return MediaTile(
+                            key: ValueKey(item.messageId),
+                            preview: Thumbnail(
+                              chat,
+                              timeline,
+                              file,
+                              compact: true,
+                              messageId: item.messageId,
+                            ),
+                            label: file.name,
+                            video: file.video,
+                            onTap: () => open(item),
+                          );
+                        },
+                      )
+                    else
+                      SliverList.builder(
+                        itemCount: list.items.length,
+                        itemBuilder: (_, i) => row(list.items[i]),
+                      ),
+                    if (list.busy)
+                      const SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Busy(),
+                        ),
+                      )
+                    else if (list.cursor != null && list.error == null)
+                      SliverToBoxAdapter(
+                        child: Center(
+                          child: TextButton(
+                            onPressed: load,
+                            child: const Text('加载更多'),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text(local ? '已缓存文件' : '群文件', style: context.ui.title),
+      backgroundColor: context.ui.canvas,
+      actions: [
+        if (chat.repo.owns(timeline) && media)
+          ToolButton(
+            current.grid ? LucideIcons.list : LucideIcons.layoutGrid,
+            current.grid ? '切换为列表' : '切换为网格',
+            () => setState(() => current.grid = !current.grid),
+          ),
+        if (chat.repo.owns(timeline))
+          ToolButton(
+            LucideIcons.refreshCw,
+            '刷新群文件',
+            current.busy ? null : () => load(refresh: true),
+          ),
+      ],
+    ),
+    body: SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: content(),
+        ),
+      ),
+    ),
+  );
+}

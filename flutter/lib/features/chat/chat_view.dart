@@ -1,0 +1,678 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../application/chat_controller.dart';
+import '../../application/windows_file_drop.dart';
+import '../../data/chat_api.dart';
+import '../../data/local_files.dart';
+import '../../ui/file_card.dart';
+import '../../ui/media_bubble.dart';
+import 'thumbnail.dart';
+import 'image_gallery.dart';
+import '../../domain/models.dart';
+import '../../domain/timeline.dart';
+import '../../ui/controls.dart';
+import '../../ui/conversation_transition.dart';
+import '../../ui/chat_colors.dart';
+import '../../ui/composer.dart';
+import '../../ui/theme.dart';
+import '../groups/group_dialog.dart';
+import '../groups/group_files.dart';
+import 'message_row.dart';
+import 'message_actions.dart';
+import 'media_picker.dart';
+import 'document_picker.dart';
+import 'desktop_attachments.dart';
+import 'mentions.dart';
+import 'people.dart';
+import 'chat_avatar.dart';
+
+class ChatView extends StatefulWidget {
+  final ChatController chat;
+  final Timeline timeline;
+  final Widget? leading;
+  final VoidCallback? onBack;
+  final bool workspaceVisible;
+  const ChatView(
+    this.chat,
+    this.timeline, {
+    super.key,
+    this.leading,
+    this.onBack,
+    this.workspaceVisible = true,
+  });
+  @override
+  State<ChatView> createState() => _ChatViewState();
+}
+
+class _ChatViewState extends State<ChatView> {
+  final scroll = ScrollController(keepScrollOffset: false);
+  late final draft = TextEditingController(text: t.draft);
+  final focus = FocusNode();
+  bool picking = false;
+  bool tray = false;
+  Timeline get t => widget.timeline;
+  ChatController get chat => widget.chat;
+  bool away = false;
+  Animation<double>? _entrance;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final animation = ModalRoute.of(context)?.animation;
+    if (_entrance == animation) return;
+    _entrance?.removeStatusListener(_routeStatus);
+    _entrance = animation;
+    _entrance?.addStatusListener(_routeStatus);
+  }
+
+  void _routeStatus(AnimationStatus status) {
+    // Recheck visibility when the route finishes, even if no messages arrived.
+    if (mounted &&
+        (status == AnimationStatus.completed ||
+            status == AnimationStatus.reverse)) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    scroll.addListener(_scroll);
+    focus.addListener(() {
+      if (focus.hasFocus) _closeTray();
+    });
+  }
+
+  @override
+  void dispose() {
+    _entrance?.removeStatusListener(_routeStatus);
+    scroll.dispose();
+    draft.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+
+  void _scroll() {
+    if (!scroll.hasClients) return;
+    final p = scroll.position;
+    if (p.extentAfter < 100 &&
+        t.hasOlder &&
+        !t.busyOlder &&
+        !t.loading &&
+        t.error == null) {
+      chat.load(t, older: true);
+    }
+    final above = p.pixels > 32;
+    if (above != away) setState(() => away = above);
+    if (above) chat.markVisible(t, t.synced, false);
+  }
+
+  void _bottom() {
+    if (scroll.hasClients) {
+      scroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  bool _send(String text) {
+    if (chat.localOnly) return false;
+    if (utf8.encode(text).length > 16384) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('消息超过 16 KiB，请分段发送')));
+      return false;
+    }
+    chat.send(t, text);
+    _bottom();
+    return true;
+  }
+
+  void _friend(Person p) {
+    if (chat.localOnly) return;
+    showDialog(
+      context: context,
+      builder: (_) => FriendDialog(chat, p, direct: !t.room.group),
+    );
+  }
+
+  void _closeTray() {
+    if (tray) setState(() => tray = false);
+  }
+
+  void _toggleTray() {
+    focus.unfocus();
+    setState(() => tray = !tray);
+  }
+
+  Future<void> _chooseFiles() async {
+    final recipient = t;
+    bool current() =>
+        mounted &&
+        t == recipient &&
+        chat.active == recipient &&
+        chat.repo.owns(recipient) &&
+        !chat.localOnly;
+    try {
+      final paths = await LocalFiles.chooseFiles();
+      if (paths.isEmpty || !mounted || !current()) return;
+      final original = await showDialog<bool>(
+        context: context,
+        builder: (_) => DesktopAttachments(recipient.room.title, paths),
+      );
+      if (original != null && current()) await _drop(paths, original);
+    } catch (_) {
+      if (!mounted || !current()) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('无法选择文件，请重试或直接拖入文件')));
+    }
+  }
+
+  Future<void> _drop(List<String> paths, bool original) async {
+    final recipient = t;
+    final controller = chat;
+    bool current() =>
+        mounted &&
+        controller.active == recipient &&
+        controller.repo.owns(recipient) &&
+        !controller.localOnly;
+    if (!current()) return;
+    final prepared = <PendingFile>[];
+    final errors = <String>[];
+    try {
+      for (final path in paths) {
+        if (!current()) return;
+        try {
+          prepared.add(await LocalFiles.prepareDrop(path, original: original));
+        } catch (e) {
+          errors.add(e is ChatError ? e.message : '无法读取文件，请检查权限和磁盘空间');
+        }
+      }
+      if (!mounted || !current()) return;
+      if (errors.isNotEmpty) {
+        final hint = errors.length == 1
+            ? errors.first
+            : '${errors.length} 项未发送，${errors.first}';
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(hint)));
+      }
+      if (prepared.isEmpty) return;
+      controller.sendFiles(recipient, List.of(prepared));
+      prepared.clear();
+      _bottom();
+    } finally {
+      for (final file in prepared) {
+        await LocalFiles.release(file.path);
+      }
+    }
+  }
+
+  Future<void> _media() async {
+    _closeTray();
+    final files = await Navigator.of(context, rootNavigator: true)
+        .push<List<PendingFile>>(
+          MaterialPageRoute(builder: (_) => MediaPicker(t.room.title)),
+        );
+    if (files == null) return;
+    if (!mounted || !chat.repo.owns(t) || chat.localOnly) {
+      for (final file in files) {
+        await LocalFiles.release(file.path);
+      }
+      return;
+    }
+    chat.sendFiles(t, files);
+    _bottom();
+  }
+
+  Future<void> _attach() async {
+    _closeTray();
+    PendingFile? selected;
+    try {
+      selected = LocalFiles.mobile
+          ? await Navigator.of(context, rootNavigator: true).push<PendingFile>(
+              MaterialPageRoute(builder: (_) => const DocumentPicker()),
+            )
+          : await LocalFiles.pick();
+      final file = selected;
+      if (!mounted || file == null || !chat.repo.owns(t)) return;
+      final image = file.category == FileCategory.image;
+      var original = false;
+      final send = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => PanelDialog(
+          '发送附件',
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('发送给 ${t.room.title}', style: ctx.ui.caption),
+              const SizedBox(height: 12),
+              if (file.category == FileCategory.file)
+                FileCard(file.name, file.size)
+              else
+                Center(
+                  child: MediaBubble(
+                    video: false,
+                    child: LocalMediaThumbnail(file, key: ObjectKey(file)),
+                  ),
+                ),
+              if (image)
+                StatefulBuilder(
+                  builder: (_, update) => CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('原图上传'),
+                    subtitle: const Text('默认压缩为 WebP'),
+                    value: original,
+                    onChanged: (v) => update(() => original = v!),
+                  ),
+                ),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('确认发送'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || send != true || !chat.repo.owns(t)) return;
+      final staged = await LocalFiles.prepare(
+        File(file.path),
+        file.name,
+        compress: image && !original,
+        thumbnail: file.thumbnail,
+      );
+      if (!mounted || !chat.repo.owns(t) || chat.localOnly) {
+        await LocalFiles.release(staged.path);
+        return;
+      }
+      chat.sendFile(t, staged);
+      _bottom();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e is ChatError ? e.message : '无法读取文件，请重新选择')),
+        );
+      }
+    } finally {
+      await LocalFiles.release(selected?.path);
+    }
+  }
+
+  Future<void> _group() async {
+    final result = await showDialog<({Person person, bool mention})>(
+      context: context,
+      builder: (_) => GroupDialog(chat, t),
+    );
+    if (!mounted || result == null || chat.active != t) return;
+    if (result.mention) {
+      _mention(result.person);
+    } else {
+      _friend(result.person);
+    }
+  }
+
+  void _mention(Person person, {TextRange? replace}) {
+    if (chat.localOnly) return;
+    _closeTray();
+    final text = draft.text;
+    final range =
+        replace ??
+        (draft.selection.isValid
+            ? draft.selection
+            : TextRange.collapsed(text.length));
+    final insert = '@${person.name} ';
+    t.draft = text.replaceRange(range.start, range.end, insert);
+    draft.value = TextEditingValue(
+      text: t.draft,
+      selection: TextSelection.collapsed(offset: range.start + insert.length),
+    );
+    focus.requestFocus();
+  }
+
+  Future<void> _changed(String text) async {
+    if (text.trim().isNotEmpty) _closeTray();
+    final before = t.draft;
+    t.draft = text;
+    final caret = draft.selection.extentOffset;
+    if (picking ||
+        caret <= 0 ||
+        !draft.selection.isCollapsed ||
+        text.length > before.length + 1 ||
+        !'@＠'.contains(text[caret - 1]) ||
+        !before.startsWith(text.substring(0, caret - 1)) ||
+        !before.endsWith(text.substring(caret))) {
+      return;
+    }
+    picking = true;
+    final p = await showDialog<Person>(
+      context: context,
+      builder: (_) => MentionPicker(chat, t),
+    );
+    picking = false;
+    if (!mounted || chat.active != t || draft.text != text) return;
+    if (p != null) {
+      _mention(
+        p,
+        replace: TextRange(start: caret - 1, end: caret),
+      );
+    } else {
+      focus.requestFocus();
+    }
+  }
+
+  Person _sender(Message m) {
+    if (m.sender == chat.me.id) return chat.me;
+    if (!t.room.group) return t.room.peer ?? Person(m.sender, t.room.title);
+    return t.members.where((p) => p.id == m.sender).firstOrNull ??
+        Person(m.sender, '成员 ${m.sender}');
+  }
+
+  Widget _list() {
+    final chat = widget.chat;
+    final t = widget.timeline;
+    if (!t.initialized &&
+        !t.showingLocal &&
+        t.pending.isEmpty &&
+        t.error == null) {
+      return const Busy();
+    }
+    final items = t.messages;
+    final mentions = Mentions(
+      chat.me.name,
+      t.room.group ? t.members.map((p) => p.name) : [t.room.title],
+    );
+    final count = items.length + t.pending.length;
+    if (count == 0) {
+      return EmptyView(
+        chat.localOnly ? '本机暂无聊天记录' : '还没有消息',
+        icon: LucideIcons.messageCircle,
+        hint: chat.localOnly ? null : '发一条消息，开始聊天',
+      );
+    }
+    return ListView.builder(
+      controller: scroll,
+      reverse: true,
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 24),
+      itemCount: count + (t.hasOlder ? 1 : 0),
+      itemBuilder: (context, index) {
+        final n = count - index - 1;
+        if (n < 0) {
+          return Center(
+            child: t.busyOlder
+                ? const Busy()
+                : TextButton(
+                    onPressed: () => chat.load(t, older: true),
+                    child: const Text('加载更早的消息'),
+                  ),
+          );
+        }
+        if (n >= items.length) {
+          final item = t.pending[n - items.length];
+          return MessageRow(
+            key: ValueKey(item.clientId),
+            mentions: mentions,
+            mine: true,
+            text: item.text,
+            name: chat.me.name,
+            time: item.time,
+            pending: item,
+            cancel: () => chat.cancelUpload(item),
+            retry: chat.localOnly ? null : () => chat.deliver(t, item),
+            discard: () => chat.discard(t, item),
+          );
+        }
+        final m = items[n];
+        final last = n > 0 ? items[n - 1] : null;
+        final day = last == null || !DateUtils.isSameDay(last.time, m.time);
+        final person = _sender(m);
+        if (m.recalled) {
+          final actor = m.recalledBy == chat.me.id
+              ? '你'
+              : m.recalledBy == m.sender
+              ? person.name
+              : t.members
+                        .where((p) => p.id == m.recalledBy)
+                        .firstOrNull
+                        ?.name ??
+                    '群管理员';
+          final who = m.recalledBy == m.sender
+              ? '一条'
+              : m.sender == chat.me.id
+              ? '你的'
+              : '${person.name}的';
+          return RecallNotice(
+            key: ValueKey(m.id),
+            text: '$actor撤回了$who消息',
+            time: m.time,
+            showDay: day,
+          );
+        }
+        return MessageRow(
+          key: ValueKey(m.id),
+          actions: MessageActions(chat, t, m),
+          editedAt: m.editedAt,
+          name: person.name,
+          file: m.file,
+          thumbnail: m.file != null && (m.file!.image || m.file!.video)
+              ? Thumbnail(
+                  chat,
+                  t,
+                  m.file!,
+                  key: ValueKey(m.file!.id),
+                  messageId: m.id,
+                )
+              : null,
+          open: () => openAttachment(
+            context,
+            chat,
+            t,
+            m.id,
+            m.file!,
+            showGrid: (gallery) {
+              Navigator.of(gallery).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      GroupFiles(chat, t, initialCategory: FileCategory.image),
+                ),
+              );
+            },
+          ),
+          mentions: mentions,
+          avatar: PersonAvatar(
+            chat,
+            person,
+            onTap: () => _friend(person),
+            onMention: () => _mention(person),
+          ),
+          mine: m.sender == chat.me.id,
+          text: m.text,
+          time: m.time,
+          showName:
+              day ||
+              last.recalled ||
+              last.sender != m.sender ||
+              m.time.difference(last.time).inMinutes > 5,
+          showDay: day,
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ui = context.ui;
+    final room = t.room;
+    final seq = t.synced;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || chat.active != t) return;
+      chat.markVisible(
+        t,
+        seq,
+        widget.workspaceVisible &&
+            (_entrance?.isCompleted ?? true) &&
+            !away &&
+            !t.loading &&
+            t.initialized &&
+            t.oldest != null &&
+            ModalRoute.of(context)?.isCurrent == true,
+      );
+    });
+    final windows = Theme.of(context).platform == TargetPlatform.windows;
+    final content = PopScope(
+      canPop: !tray && widget.onBack == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (tray) {
+          _closeTray();
+        } else {
+          widget.onBack?.call();
+        }
+      },
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+            child: Row(
+              children: [
+                if (widget.leading != null)
+                  widget.leading!
+                else
+                  const SizedBox(width: 14),
+                const SizedBox(width: 4),
+                InkWell(
+                  onTap: room.group ? _group : null,
+                  borderRadius: BorderRadius.circular(11),
+                  child: ChatAvatar.conversation(chat, room, size: 32),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    room.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: ui.title,
+                  ),
+                ),
+                if (chat.localOnly && chat.repo.cache != null)
+                  ToolButton(
+                    LucideIcons.folderOpen,
+                    '已缓存文件',
+                    () => Navigator.of(context, rootNavigator: true).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => GroupFiles(chat, t),
+                      ),
+                    ),
+                  ),
+                if (room.group) ...[
+                  if (t.members.isNotEmpty)
+                    Text('${t.members.length} 人', style: ui.caption),
+                  ToolButton(LucideIcons.usersRound, '群聊信息', _group),
+                ],
+              ],
+            ),
+          ),
+          const Divider(),
+          if (chat.error != null)
+            ErrorLine(chat.error!, retry: () => chat.sync(full: true)),
+          if (t.error != null)
+            ErrorLine(t.error!, retry: () => chat.load(t, older: t.retryOlder)),
+          Expanded(
+            child: ConversationBody(
+              child: ColoredBox(
+                color: context.chatColor(ChatColor.background),
+                child: SizedBox.expand(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 792),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Column(
+                          children: [
+                            Expanded(
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  Listener(
+                                    onPointerDown: (_) => _closeTray(),
+                                    child: _list(),
+                                  ),
+                                  if (away)
+                                    Positioned(
+                                      bottom: 12,
+                                      right: 6,
+                                      child: IconButton.filledTonal(
+                                        tooltip: '回到最新消息',
+                                        onPressed: _bottom,
+                                        icon: const Icon(
+                                          LucideIcons.arrowDown,
+                                          size: 20,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (!chat.localOnly)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: 14,
+                                  top: 4,
+                                ),
+                                child: Composer(
+                                  attach: windows ? _chooseFiles : _toggleTray,
+                                  expanded: tray,
+                                  controller: draft,
+                                  focus: focus,
+                                  onChanged: _changed,
+                                  submit: _send,
+                                  enterToSend:
+                                      !Platform.isAndroid && !Platform.isIOS,
+                                ),
+                              ),
+                            if (!windows)
+                              AnimatedSize(
+                                duration: const Duration(milliseconds: 180),
+                                curve: Curves.easeOut,
+                                child: !tray || chat.localOnly
+                                    ? const SizedBox(width: double.infinity)
+                                    : Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 14,
+                                        ),
+                                        child: AttachmentTray(
+                                          media: _media,
+                                          file: _attach,
+                                        ),
+                                      ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!windows) return content;
+    return WindowsFileDrop(
+      recipient: room.title,
+      enabled:
+          widget.workspaceVisible &&
+          !chat.localOnly &&
+          chat.active == t &&
+          ModalRoute.isCurrentOf(context) == true &&
+          (_entrance?.isCompleted ?? true),
+      onDrop: _drop,
+      child: content,
+    );
+  }
+}

@@ -1,0 +1,56 @@
+name: iOS unsigned build
+
+on:
+  workflow_dispatch:
+    inputs:
+      device_type:
+        description: Device login type
+        type: choice
+        default: mobile
+        required: true
+        options:
+          - mobile
+          - tablet
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4 # v2
+        with:
+          channel: stable
+          flutter-version: '3.50.2'
+          cache: true
+      - name: Check toolchain and resolve packages
+        run: |
+          xcodebuild -version
+          flutter --version
+          flutter pub get
+      - name: Analyze and test
+        run: |
+          flutter analyze --no-pub lib test tool
+          flutter test --no-pub
+      - name: Build unsigned device app
+        env:
+          DEVICE_TYPE: ${{ inputs.device_type }}
+        run: |
+          flutter build ios --release --no-codesign --no-pub --dart-define="TR_CHAT_DEVICE_TYPE=$DEVICE_TYPE"
+          test -x build/ios/iphoneos/Runner.app/Runner
+          ditto -c -k --keepParent build/ios/iphoneos/Runner.app build/ios/Runner-unsigned.zip
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: tr-chat-ios-${{ inputs.device_type }}-unsigned
+          path: flutter/build/ios/Runner-unsigned.zip
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

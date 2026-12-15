@@ -1,0 +1,27 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "TR Chat",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/flutter",
+      "program": "lib/main.dart"
+    },
+    {
+      "name": "TR Chat · 平板",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/flutter",
+      "program": "lib/main.dart",
+      "toolArgs": ["--dart-define=TR_CHAT_DEVICE_TYPE=tablet"]
+    },
+    {
+      "name": "TR Chat · 离线预览",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/flutter",
+      "program": "tool/preview.dart"
+    }
+  ]
+}

@@ -1,0 +1,162 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+import '../domain/alerts.dart';
+
+abstract interface class NotificationDevice {
+  Future<bool> authorize({required bool request});
+  Future<void> background(bool enable);
+  Future<void> show(MessageAlert alert, {required bool silent});
+  Future<void> clear();
+  Future<void> dismiss(String target);
+  set onOpen(void Function(String)? callback);
+}
+
+class DeviceNotifications implements NotificationDevice {
+  final _plugin = FlutterLocalNotificationsPlugin();
+  static const refresh = MethodChannel('tr_chat/refresh');
+  AndroidFlutterLocalNotificationsPlugin? get android => _plugin
+      .resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin
+      >();
+  IOSFlutterLocalNotificationsPlugin? get ios => _plugin
+      .resolvePlatformSpecificImplementation<
+        IOSFlutterLocalNotificationsPlugin
+      >();
+  @override
+  void Function(String)? onOpen;
+  Future<void>? _ready;
+  Future<void> initialize() => _ready ??= _initialize();
+
+  Future<void> _initialize() async {
+    const settings = InitializationSettings(
+      android: AndroidInitializationSettings('ic_chat_notification'),
+      iOS: DarwinInitializationSettings(
+        requestAlertPermission: false,
+        requestBadgePermission: false,
+        requestSoundPermission: false,
+      ),
+      windows: WindowsInitializationSettings(
+        appName: 'TR Chat',
+        appUserModelId: 'TimeRunis.TRChat',
+        guid: '367eb12c-97b9-4090-b221-21b73b1bbb64',
+      ),
+    );
+    await _plugin.initialize(
+      settings: settings,
+      onDidReceiveNotificationResponse: (response) => _open(response.payload),
+    );
+    final launch = await _plugin.getNotificationAppLaunchDetails();
+    if (launch?.didNotificationLaunchApp == true) {
+      _open(launch?.notificationResponse?.payload);
+    }
+  }
+
+  void _open(String? target) {
+    if (target == null || target.isEmpty) return;
+    if (Platform.isWindows && onOpen != null) {
+      const MethodChannel('tr_chat/window').invokeMethod<void>('activate');
+    }
+    onOpen?.call(target);
+  }
+
+  @override
+  Future<bool> authorize({required bool request}) async {
+    await initialize();
+    if (Platform.isAndroid) {
+      if (request) await android!.requestNotificationsPermission();
+      return await android!.areNotificationsEnabled() == true;
+    }
+    if (Platform.isIOS) {
+      if (request) await ios!.requestPermissions(alert: true, sound: true);
+      return (await ios!.checkPermissions())?.isEnabled == true;
+    }
+    return Platform.isWindows;
+  }
+
+  @override
+  Future<void> background(bool enable) async {
+    if (Platform.isAndroid) {
+      await initialize();
+      if (!enable) {
+        await android!.stopForegroundService();
+        return;
+      }
+      await android!.startForegroundService(
+        id: 1,
+        title: 'TR Chat',
+        body: '正在后台接收消息',
+        startType: AndroidServiceStartType.startNotSticky,
+        foregroundServiceTypes: const {
+          AndroidServiceForegroundType.foregroundServiceTypeRemoteMessaging,
+        },
+        notificationDetails: const AndroidNotificationDetails(
+          'connection',
+          '后台连接',
+          importance: Importance.low,
+          priority: Priority.low,
+          silent: true,
+          ongoing: true,
+          showWhen: false,
+          autoCancel: false,
+          playSound: false,
+          enableVibration: false,
+        ),
+      );
+    } else if (Platform.isIOS) {
+      await refresh.invokeMethod<void>('schedule', enable);
+    }
+  }
+
+  // One notification per membership, with a stable ID across app restarts.
+  int _id(String target) =>
+      (ByteData.sublistView(
+            Uint8List.fromList(sha256.convert(utf8.encode(target)).bytes),
+          ).getUint32(0) &
+          0x3fffffff) +
+      2;
+
+  @override
+  Future<void> show(MessageAlert alert, {required bool silent}) async {
+    await initialize();
+    await _plugin.show(
+      id: _id(alert.target),
+      title: alert.title,
+      body: alert.body,
+      payload: alert.target,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          silent ? 'quiet' : 'messages',
+          silent ? '静默消息' : '聊天消息',
+          category: AndroidNotificationCategory.message,
+          visibility: NotificationVisibility.private,
+          playSound: !silent,
+          enableVibration: !silent,
+          silent: silent,
+          importance: silent ? Importance.low : Importance.high,
+          priority: silent ? Priority.low : Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(
+          presentSound: !silent,
+          presentBanner: true,
+          presentList: true,
+          interruptionLevel: silent
+              ? InterruptionLevel.passive
+              : InterruptionLevel.active,
+        ),
+        windows: WindowsNotificationDetails(
+          audio: silent ? WindowsNotificationAudio.silent() : null,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<void> dismiss(String target) => _plugin.cancel(id: _id(target));
+  @override
+  Future<void> clear() => _plugin.cancelAll();
+}

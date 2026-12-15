@@ -1,0 +1,251 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../domain/models.dart';
+import '../../data/local_files.dart';
+import '../../ui/media_bubble.dart';
+import '../../ui/controls.dart';
+import '../../ui/chat_colors.dart';
+import '../../ui/file_card.dart';
+import '../../ui/theme.dart';
+import '../conversations/time_label.dart';
+import 'mentions.dart';
+import 'message_actions.dart';
+import 'thumbnail.dart';
+
+class RecallNotice extends StatelessWidget {
+  const RecallNotice({
+    super.key,
+    required this.text,
+    required this.time,
+    required this.showDay,
+  });
+  final String text;
+  final DateTime time;
+  final bool showDay;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = readableOn(context.chatColor(ChatColor.background));
+    final style = context.ui.caption.copyWith(
+      color: ink.withValues(alpha: .68),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: Column(
+        children: [
+          if (showDay) ...[
+            Text(dayLabel(time), style: style),
+            const SizedBox(height: 14),
+          ],
+          Text(text, textAlign: TextAlign.center, style: style),
+        ],
+      ),
+    );
+  }
+}
+
+class MessageRow extends StatelessWidget {
+  const MessageRow({
+    super.key,
+    required this.text,
+    required this.name,
+    required this.mine,
+    required this.time,
+    required this.mentions,
+    this.avatar,
+    this.thumbnail,
+    this.showName = true,
+    this.showDay = false,
+    this.pending,
+    this.retry,
+    this.discard,
+    this.file,
+    this.open,
+    this.cancel,
+    this.actions,
+    this.editedAt,
+  });
+  final bool mine, showName, showDay;
+  final DateTime time;
+  final Mentions mentions;
+  final DateTime? editedAt;
+  final MessageActions? actions;
+  final Widget? avatar;
+  final Widget? thumbnail;
+  final String name, text;
+  final Outgoing? pending;
+  final VoidCallback? retry, discard;
+  final VoidCallback? open, cancel;
+  final Attachment? file;
+  @override
+  Widget build(BuildContext context) {
+    final ui = context.ui;
+    final surface = context.chatColor(ChatColor.background);
+    final label = readableOn(surface);
+    final caption = ui.caption.copyWith(color: label.withValues(alpha: .72));
+    final failed = pending?.state == Delivery.failed;
+    final uploading = pending?.state == Delivery.uploading;
+    final media = switch (pending?.file?.category) {
+      FileCategory.image || FileCategory.video => true,
+      _ => false,
+    };
+    return Padding(
+      padding: EdgeInsets.only(top: showName ? 20 : 6),
+      child: Column(
+        children: [
+          if (showDay)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 20),
+              child: Text(dayLabel(time), style: caption),
+            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: mine
+                ? MainAxisAlignment.end
+                : MainAxisAlignment.start,
+            children: [
+              if (!mine) ...[
+                if (showName) ?avatar else const SizedBox(width: 44),
+                const SizedBox(width: 5),
+              ],
+              Flexible(
+                child: FractionallySizedBox(
+                  widthFactor: mine ? 0.84 : 1,
+                  alignment: mine
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  child: Column(
+                    crossAxisAlignment: mine
+                        ? CrossAxisAlignment.end
+                        : CrossAxisAlignment.start,
+                    children: [
+                      if (showName)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!mine) ...[
+                                Flexible(
+                                  child: Text(
+                                    name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: label,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 9),
+                              ],
+                              Text(clockLabel(time), style: caption),
+                            ],
+                          ),
+                        ),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onLongPressStart: actions == null
+                            ? null
+                            : (details) => actions!.menu(
+                                context,
+                                details.globalPosition,
+                              ),
+                        onSecondaryTapUp: actions == null
+                            ? null
+                            : (details) => actions!.menu(
+                                context,
+                                details.globalPosition,
+                              ),
+                        child: switch ((thumbnail, file, pending?.file)) {
+                          (final Widget preview, _, _) => Semantics(
+                            button: true,
+                            label:
+                                '${file!.video ? '播放视频' : '查看图片'} ${file!.name}',
+                            child: GestureDetector(onTap: open, child: preview),
+                          ),
+                          (_, final Attachment attachment, _) => FileCard(
+                            attachment.name,
+                            attachment.size,
+                            onTap: open,
+                            action: '下载文件',
+                          ),
+                          (_, _, final PendingFile upload) when media =>
+                            MediaUploadBubble(
+                              progress: upload.progress,
+                              failed: failed,
+                              onCancel: uploading ? cancel : null,
+                              child: LocalMediaThumbnail(
+                                upload,
+                                key: ObjectKey(upload),
+                              ),
+                            ),
+                          (_, _, final PendingFile upload) => FileCard(
+                            upload.name,
+                            upload.size,
+                            progress: uploading ? upload.progress : null,
+                            action: uploading
+                                ? '上传中 ${(upload.progress * 100).floor()}%'
+                                : null,
+                            cancel: uploading ? cancel : null,
+                          ),
+                          _ => GestureDetector(
+                            onLongPress: failed ? retry : null,
+                            child: TextBubble(
+                              mine: mine,
+                              builder: (style) => mentions.render(
+                                context,
+                                text,
+                                style,
+                                toolbar: actions?.toolbar,
+                              ),
+                            ),
+                          ),
+                        },
+                      ),
+                      if (editedAt case final date?)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Tooltip(
+                            message: '${dayLabel(date)} ${clockLabel(date)} 编辑',
+                            child: Text('已编辑', style: caption),
+                          ),
+                        ),
+                      if (pending != null && !uploading && (!media || failed))
+                        failed
+                            ? Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                alignment: WrapAlignment.end,
+                                children: [
+                                  Text(
+                                    pending!.error ?? '未确认发送',
+                                    style: ui.caption.copyWith(
+                                      color: ui.danger,
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: retry,
+                                    child: const Text('重试'),
+                                  ),
+                                  ToolButton(
+                                    LucideIcons.x,
+                                    '移除待发消息',
+                                    discard,
+                                    size: 15,
+                                  ),
+                                ],
+                              )
+                            : Text('发送中…', style: ui.caption),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

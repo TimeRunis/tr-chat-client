@@ -1,0 +1,101 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'application/session_controller.dart';
+import 'application/background_refresh.dart';
+import 'data/device_notifications.dart';
+import 'application/desktop_window.dart';
+import 'data/device_store.dart';
+import 'features/conversations/workspace.dart';
+import 'features/login/login_page.dart';
+import 'ui/controls.dart';
+import 'ui/theme.dart';
+
+void main() => runApp(const TrChat());
+
+@pragma('vm:entry-point')
+Future<void> backgroundRefresh() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  var success = false;
+  try {
+    success = await refreshMessages(
+      const SecureStore(),
+      DeviceNotifications(),
+    ).timeout(const Duration(seconds: 22));
+  } catch (_) {
+    // A network outage or a locked keychain can postpone this refresh.
+  }
+  await DeviceNotifications.refresh.invokeMethod<void>('finish', success);
+}
+
+class TrChat extends StatefulWidget {
+  const TrChat({super.key, this.store = const SecureStore()});
+  final DeviceStore store;
+  @override
+  State<TrChat> createState() => _TrChatState();
+}
+
+class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
+  late final session = SessionController(widget.store);
+  final messenger = GlobalKey<ScaffoldMessengerState>();
+
+  Future<void> changeTheme(ThemeMode mode) async {
+    final chat = session.chat;
+    if (chat == null) return;
+    try {
+      await chat.appearance.setMode(mode);
+      if (mounted && session.chat == chat) setState(() {});
+    } catch (_) {
+      if (mounted && session.chat == chat) {
+        messenger.currentState?.showSnackBar(
+          const SnackBar(content: Text('无法保存外观，请重试')),
+        );
+      }
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    session.restore();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Focus can be temporarily lost to a permission prompt or system sheet.
+    if (state == AppLifecycleState.inactive) return;
+    session.chat?.visibility(state == AppLifecycleState.resumed);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    session.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: session,
+    builder: (context, _) {
+      final chat = session.chat;
+      return MaterialApp(
+        key: ObjectKey(chat),
+        scaffoldMessengerKey: messenger,
+        title: 'TR Chat',
+        builder: DesktopWindow.wrap,
+        debugShowCheckedModeBanner: false,
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        supportedLocales: const [Locale('zh', 'CN')],
+        theme: const Palette(false).theme,
+        darkTheme: const Palette(true).theme,
+        themeMode: chat?.appearance.mode ?? ThemeMode.system,
+        home: chat != null
+            ? Workspace(chat, logout: session.signOut, onTheme: changeTheme)
+            : session.restoring
+            ? const Scaffold(body: Busy())
+            : LoginPage(session),
+      );
+    },
+  );
+}

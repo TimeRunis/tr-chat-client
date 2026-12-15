@@ -1,0 +1,216 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tr_chat/application/background_refresh.dart';
+import 'package:tr_chat/application/chat_controller.dart';
+import 'package:tr_chat/data/chat_repository.dart';
+import 'package:tr_chat/data/device_notifications.dart';
+import 'package:tr_chat/data/device_store.dart';
+import 'package:tr_chat/data/live_connection.dart' as live;
+import 'package:tr_chat/domain/alerts.dart';
+import 'package:tr_chat/domain/models.dart';
+
+import 'support/fixtures.dart';
+
+class _Device implements NotificationDevice {
+  @override
+  void Function(String)? onOpen;
+  bool allow = true, running = false;
+  final shown = <MessageAlert>[];
+  final silentModes = <bool>[];
+  @override
+  Future<bool> authorize({required bool request}) async => allow;
+  @override
+  Future<void> background(bool enable) async {
+    running = enable;
+  }
+
+  @override
+  Future<void> show(MessageAlert alert, {required bool silent}) async {
+    shown.add(alert);
+    silentModes.add(silent);
+  }
+
+  @override
+  Future<void> clear() async {
+    shown.clear();
+  }
+
+  @override
+  Future<void> dismiss(String target) async {
+    shown.removeWhere((alert) => alert.target == target);
+  }
+}
+
+void main() {
+  late ChatController chat;
+  late PreviewApi api;
+  late MemoryStore store;
+  late _Device device;
+  setUp(() async {
+    api = PreviewApi()..populate();
+    store = MemoryStore();
+    device = _Device();
+    final repo = ChatRepository(api, me, Outbox(store, 'test'));
+    chat = ChatController(repo, () {}, notificationDevice: device);
+    chat.live.state = live.ConnectionState.online;
+    await chat.sync(full: true);
+  });
+  tearDown(() => chat.dispose());
+
+  Message sample(int seq, {String id = '2', String sender = '2'}) =>
+      Message('m$seq', id, sender, 'c$seq', '聊天内容', DateTime.now(), seq);
+  void push(Message m, {String? membership}) => chat.live.onEvent(
+    'message.created',
+    {'membershipId': membership ?? 'm${m.roomId}', 'message': m.toJson()},
+  );
+
+  test(
+    'editing or recalling a message invalidates only its own notification',
+    () async {
+      await chat.alerts.save(
+        const AlertSettings(mode: AlertMode.system, preview: true),
+      );
+      push(sample(2));
+      push(sample(3));
+      void recall(int seq) => chat.live.onEvent('message.recalled', {
+        'membershipId': 'm2',
+        'message': {
+          ...sample(seq).toJson(),
+          'type': 'recalled',
+          'changeSeq': '$seq',
+          'recalledBy': '2',
+          'recalledAt': DateTime.now().toIso8601String(),
+        },
+      });
+      recall(2);
+      expect(device.shown, hasLength(2));
+      recall(3);
+      expect(device.shown, isEmpty);
+      push(sample(3));
+      expect(device.shown, isEmpty);
+    },
+  );
+
+  test(
+    'filters self, stale membership, duplicate pushes and disabled groups',
+    () async {
+      expect(
+        await chat.alerts.save(
+          const AlertSettings(mode: AlertMode.silent, groups: false),
+        ),
+        isTrue,
+      );
+      expect(device.running, isTrue);
+      expect(chat.alerts.canRun, isTrue);
+      push(sample(2, sender: '1'));
+      push(sample(3), membership: 'old');
+      push(sample(8, id: '1'));
+      expect(device.shown, isEmpty);
+      push(sample(3));
+      push(sample(3));
+      expect(device.shown.single.title, 'TR Chat');
+      expect(device.shown.single.body, isNot(contains('聊天内容')));
+      expect(device.silentModes.single, isTrue);
+      device.onOpen!(device.shown.single.target);
+      expect(chat.alerts.takeOpen(), '2');
+      device.onOpen!('invalid');
+      expect(chat.alerts.takeOpen(), isNull);
+      await chat.alerts.save(const AlertSettings(mode: AlertMode.off));
+      expect(device.running, isFalse);
+      expect(device.shown, isEmpty);
+      push(sample(4));
+      expect(chat.alerts.banner, isNull);
+    },
+  );
+
+  test(
+    'default in-app mode keeps the socket without posting background alerts',
+    () async {
+      await chat.alerts.restore();
+      expect(device.running, isTrue);
+      chat.visibility(false);
+      expect(chat.live.state, live.ConnectionState.online);
+      push(sample(2));
+      expect(chat.alerts.banner, isNull);
+      expect(device.shown, isEmpty);
+      chat.visibility(true);
+      await chat.alerts.save(const AlertSettings(background: false));
+      chat.visibility(false);
+      expect(device.running, isFalse);
+      expect(chat.live.state, live.ConnectionState.paused);
+    },
+  );
+
+  test('active room is quiet until backgrounded, reads stay paused', () async {
+    await chat.alerts.save(
+      const AlertSettings(mode: AlertMode.system, preview: true),
+    );
+    chat.select('2');
+    push(sample(2));
+    expect(device.shown, isEmpty);
+    final read = chat.active!.room.read;
+    chat.visibility(false);
+    expect(chat.live.state, live.ConnectionState.online);
+    push(sample(3));
+    expect(device.shown.single.body, '聊天内容');
+    expect(device.shown.single.title, '林夏');
+    expect(chat.active!.room.read, read);
+    chat.stop();
+    expect(device.running, isFalse);
+    expect(device.onOpen, isNull);
+  });
+
+  test('permission denial keeps in-app fallback, opt out pauses background connection', () async {
+    device.allow = false;
+    expect(
+      await chat.alerts.save(const AlertSettings(mode: AlertMode.system)),
+      isFalse,
+    );
+    push(sample(2));
+    expect(chat.alerts.banner?.body, '你有一条新消息');
+    device.allow = true;
+    await chat.alerts.save(
+      const AlertSettings(mode: AlertMode.system, background: false),
+    );
+    expect(
+      AlertSettings.decode(store.values[chat.alerts.key]).background,
+      isFalse,
+    );
+    chat.visibility(false);
+    expect(chat.live.state, live.ConnectionState.paused);
+  });
+
+  test(
+    'iOS refresh only checks changed memberships once and respects logout',
+    () async {
+      store.values['trchat.session'] = jsonEncode({
+        'queue': 'test',
+        'server': 'https://example.invalid',
+        'user': '1',
+        'token': 'sample',
+      });
+      store.values['alerts.queue.test'] = const AlertSettings(
+        mode: AlertMode.system,
+      ).encode();
+      store.values['progress.queue.test'] = jsonEncode({'m2': 1, 'old': 1});
+      api.rows[1] = summary(
+        id: '2',
+        membership: 'm2',
+        group: false,
+        title: '林夏',
+        unread: 1,
+        latest: 2,
+        last: sample(2),
+      );
+      Future<bool> refresh() =>
+          refreshMessages(store, device, createApi: (_, [_]) => api);
+      expect(await refresh(), isTrue);
+      expect(await refresh(), isTrue);
+      expect(device.shown, hasLength(1));
+      store.values.remove('trchat.session');
+      expect(await refresh(), isTrue);
+      expect(device.shown, hasLength(1));
+    },
+  );
+}

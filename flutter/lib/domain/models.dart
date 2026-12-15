@@ -1,0 +1,391 @@
+import 'dart:typed_data';
+
+typedef Json = Map<String, dynamic>;
+
+class GroupInfo {
+  final String id, title;
+  final bool open, joined, pending;
+  GroupInfo.fromJson(Json j)
+    : id = j['groupId'],
+      title = j['title'],
+      open = j['joinPolicy'] == 'open',
+      joined = j['joined'] == true,
+      pending = j['pendingRequestId'] != null;
+}
+
+class JoinRequest {
+  final String id, groupId, title, state, message, remark;
+  final Person applicant;
+  final String? membership;
+  JoinRequest.fromJson(Json j)
+    : id = j['joinRequestId'],
+      groupId = j['groupId'],
+      title = j['title'] ?? '',
+      state = j['state'],
+      membership = j['membershipId'],
+      message = j['message'] ?? '',
+      remark = j['remark'] ?? '',
+      applicant = Person(
+        j['applicantId'],
+        j['applicantName'] ?? '',
+        'member',
+        j['applicantAvatarUrl'],
+      );
+  String get label => switch (state) {
+    'approved' => '已通过',
+    'rejected' => '已拒绝',
+    'cancelled' => '已取消',
+    _ => '待审批',
+  };
+}
+
+sealed class ConversationResult {
+  const ConversationResult();
+  factory ConversationResult.fromJson(Json j) => j['invitationId'] != null
+      ? Invitation.fromJson(j)
+      : Conversation.fromJson(j);
+}
+
+class Invitation extends ConversationResult {
+  final String id, roomId, state, inviter, invitee, title;
+  final bool group;
+  final DateTime? created;
+  final String? inviterAvatarUrl;
+  Invitation.fromJson(Json j)
+    : id = j['invitationId'],
+      inviterAvatarUrl = j['inviterAvatarUrl'],
+      roomId = j['conversationId'],
+      state = j['state'],
+      group = j['kind'] == 'group',
+      invitee = j['inviteeId'] ?? '',
+      title = j['title'] ?? '',
+      inviter = j['inviterName'] ?? '用户 ${j['inviterId']}',
+      created = DateTime.tryParse(j['createdAt'] ?? '')?.toLocal();
+}
+
+class Attachment {
+  final String id, name, mediaType;
+  final int size;
+  const Attachment(this.id, this.name, this.size, this.mediaType);
+  factory Attachment.fromJson(Json j) => Attachment(
+    j['fileId'],
+    j['name'],
+    int.parse(j['size']),
+    j['mediaType'] ?? 'application/octet-stream',
+  );
+  Json toJson() => {
+    'fileId': id,
+    'name': name,
+    'size': '$size',
+    'mediaType': mediaType,
+  };
+  bool get image => mediaType.startsWith('image/');
+  bool get video => mediaType.startsWith('video/');
+  FileCategory get category => image
+      ? FileCategory.image
+      : video
+      ? FileCategory.video
+      : FileCategory.file;
+  String get preview => image
+      ? '[图片]'
+      : video
+      ? '[视频]'
+      : '[文件] $name';
+}
+
+typedef HistoryPolicy = ({String mode, int? count});
+const allHistory = (mode: 'all', count: null);
+
+HistoryPolicy readHistoryPolicy(Json? value) =>
+    (mode: value?['mode'] ?? 'all', count: value?['count'] as int?);
+
+extension HistorySettings on HistoryPolicy {
+  Json toJson() => {'mode': mode, if (mode == 'last') 'count': count};
+}
+
+enum FileCategory { all, image, video, file }
+
+class GroupFile {
+  final String roomId, messageId, senderName;
+  final DateTime sent;
+  final int seq;
+  final Attachment file;
+  GroupFile.fromMessage(Message m, this.senderName)
+    : roomId = m.roomId,
+      messageId = m.id,
+      sent = m.time,
+      seq = m.seq,
+      file = m.file!;
+  Json toJson() => {
+    'conversationId': roomId,
+    'messageId': messageId,
+    'senderName': senderName,
+    'createdAt': sent.toUtc().toIso8601String(),
+    'seq': '$seq',
+    'file': file.toJson(),
+  };
+  GroupFile.fromJson(Json j)
+    : roomId = j['conversationId'],
+      messageId = j['messageId'],
+      senderName = j['senderName'],
+      sent = DateTime.parse(j['createdAt']).toLocal(),
+      seq = int.parse(j['seq']),
+      file = Attachment.fromJson(j['file']);
+}
+
+typedef GroupFilePage = ({List<GroupFile> items, String? next});
+
+class Person {
+  final String id, name, role;
+  final String? avatarUrl;
+  // Never write transient presence to profile or conversation caches.
+  final bool? online;
+  const Person(
+    this.id,
+    this.name, [
+    this.role = 'member',
+    this.avatarUrl,
+    this.online,
+  ]);
+  Json toJson() => {
+    'userId': id,
+    'displayName': name,
+    'role': role,
+    'avatarUrl': ?avatarUrl,
+  };
+  factory Person.fromJson(Json j) => Person(
+    j['userId'],
+    j['displayName'],
+    j['role'] ?? 'member',
+    j['avatarUrl'],
+    j['online'],
+  );
+  String get roleName => switch (role) {
+    'owner' => '群主',
+    'admin' => '管理员',
+    _ => '成员',
+  };
+}
+
+class Message {
+  final Attachment? file;
+  final int changeSeq;
+  final DateTime? editedAt, recalledAt;
+  final String? recalledBy;
+  bool get recalled => recalledAt != null || recalledBy != null;
+  String get preview => recalled ? '[消息已撤回]' : file?.preview ?? text;
+  bool editableBy(String user) => !recalled && file == null && sender == user;
+  final String id, roomId, sender, clientId, text;
+  final DateTime time;
+  final int seq;
+  const Message(
+    this.id,
+    this.roomId,
+    this.sender,
+    this.clientId,
+    this.text,
+    this.time,
+    this.seq, {
+    this.file,
+    this.changeSeq = 0,
+    this.editedAt,
+    this.recalledAt,
+    this.recalledBy,
+  });
+  factory Message.fromJson(Json j) {
+    final recalled = j['type'] == 'recalled';
+    return Message(
+      j['messageId'],
+      j['conversationId'],
+      j['senderId'],
+      j['clientMessageId'],
+      recalled ? '' : j['text'] ?? '',
+      DateTime.parse(j['createdAt']).toLocal(),
+      int.parse(j['seq']),
+      file: recalled || j['file'] == null
+          ? null
+          : Attachment.fromJson(j['file']),
+      changeSeq: int.parse(j['changeSeq'] ?? '0'),
+      editedAt: recalled || j['editedAt'] == null
+          ? null
+          : DateTime.parse(j['editedAt']).toLocal(),
+      recalledAt: recalled ? DateTime.parse(j['recalledAt']).toLocal() : null,
+      recalledBy: j['recalledBy'],
+    );
+  }
+  Json toJson() => {
+    'messageId': id,
+    'conversationId': roomId,
+    'senderId': sender,
+    'clientMessageId': clientId,
+    'text': text,
+    'createdAt': time.toUtc().toIso8601String(),
+    'seq': '$seq',
+    'type': recalled
+        ? 'recalled'
+        : file == null
+        ? 'text'
+        : 'file',
+    'changeSeq': '$changeSeq',
+    'editedAt': ?editedAt?.toUtc().toIso8601String(),
+    'recalledAt': ?recalledAt?.toUtc().toIso8601String(),
+    'recalledBy': ?recalledBy,
+    'file': file?.toJson(),
+  };
+}
+
+enum Delivery { uploading, sending, failed }
+
+class PendingFile {
+  final String path, name;
+  final int size;
+  final FileCategory? mediaType;
+  // Never serialize pixels into the secure outbox. A restored upload can
+  // extract the preview again from the immutable staging file.
+  Uint8List? thumbnail;
+  String uploadId;
+  String? fileId;
+  bool attempted;
+  double progress = 0;
+  PendingFile(
+    this.path,
+    this.name,
+    this.size,
+    this.uploadId, {
+    this.fileId,
+    this.attempted = false,
+    this.mediaType,
+  });
+  factory PendingFile.fromJson(Json j) => PendingFile(
+    j['path'],
+    j['name'],
+    j['size'],
+    j['uploadId'],
+    fileId: j['fileId'],
+    mediaType: switch (j['mediaType']) {
+      'image' => FileCategory.image,
+      'video' => FileCategory.video,
+      _ => null,
+    },
+    attempted: true,
+  );
+  Json toJson() => {
+    'path': path,
+    'name': name,
+    'size': size,
+    'uploadId': uploadId,
+    'fileId': fileId,
+    'mediaType': ?mediaType?.name,
+  };
+}
+
+class Outgoing {
+  final PendingFile? file;
+  final String roomId, membership, clientId, text;
+  final DateTime time;
+  Delivery state;
+  String? error;
+  Outgoing(
+    this.roomId,
+    this.membership,
+    this.clientId,
+    this.text,
+    this.time, {
+    this.state = Delivery.sending,
+    this.file,
+  });
+  factory Outgoing.fromJson(Json j) => Outgoing(
+    j['conversationId'],
+    j['membershipId'],
+    j['clientMessageId'],
+    j['text'],
+    DateTime.parse(j['time']).toLocal(),
+    state: Delivery.failed,
+    file: j['upload'] == null ? null : PendingFile.fromJson(j['upload']),
+  );
+  Json get body => {
+    'membershipId': membership,
+    'clientMessageId': clientId,
+    if (file == null) ...{
+      'text': text,
+      'type': 'text',
+    } else ...{
+      'type': 'file',
+      'fileId': file!.fileId!,
+    },
+  };
+  Json toJson() => {
+    'membershipId': membership,
+    'clientMessageId': clientId,
+    'text': text,
+    if (file != null) 'upload': file!.toJson(),
+    'conversationId': roomId,
+    'time': time.toUtc().toIso8601String(),
+  };
+}
+
+class Conversation extends ConversationResult {
+  final bool openJoin;
+  final Person? peer;
+  final String? avatarUrl;
+  final HistoryPolicy historyPolicy;
+  final String id, membership, title, role;
+  final bool group;
+  final int latest, visibleFrom, latestChange;
+  final DateTime activeAt;
+  Message? last;
+  int read, unread;
+  Conversation.fromJson(Json j)
+    : openJoin = j['joinPolicy'] == 'open',
+      id = j['conversationId'],
+      peer = j['peer'] == null ? null : Person.fromJson(j['peer']),
+      avatarUrl = j['kind'] == 'group' ? j['avatarUrl'] : null,
+      historyPolicy = readHistoryPolicy(j['historyPolicy']),
+      membership = j['membershipId'],
+      title = j['title'] ?? '未命名会话',
+      role = j['role'] ?? 'member',
+      group = j['kind'] == 'group',
+      latest = int.parse(j['latestSeq']),
+      latestChange = int.parse(j['latestChangeSeq'] ?? '0'),
+      visibleFrom = int.parse(j['visibleFromSeq']),
+      activeAt = DateTime.parse(j['lastActivityAt']).toLocal(),
+      last = j['lastMessage'] == null
+          ? null
+          : Message.fromJson(j['lastMessage']),
+      read = int.parse(j['readSeq']),
+      unread = int.parse(j['unreadCount']);
+
+  bool get owner => role == 'owner';
+  // Keep the message body exclusively in the separately clearable history.
+  Json get header => {
+    'peer': ?peer?.toJson(),
+    'avatarUrl': ?avatarUrl,
+    'conversationId': id,
+    'membershipId': membership,
+    'title': title,
+    'kind': group ? 'group' : 'direct',
+    if (group) 'joinPolicy': openJoin ? 'open' : 'approval',
+    'role': role,
+    'historyPolicy': historyPolicy.toJson(),
+    'latestSeq': '$latest',
+    'latestChangeSeq': '$latestChange',
+    'visibleFromSeq': '$visibleFrom',
+    'lastActivityAt': activeAt.toUtc().toIso8601String(),
+    'readSeq': '$read',
+    'unreadCount': '$unread',
+  };
+  bool get canManage => owner || role == 'admin';
+  bool canRemove(Person target) => canManage && target.role == 'member';
+  bool canChangeRole(Person target) => owner && target.role != 'owner';
+
+  bool applyReceipt(Json data) {
+    if (data['membershipId'] != membership || data['conversationId'] != id) {
+      return false;
+    }
+    final seq = int.parse(data['readSeq']);
+    if (seq <= read) return false;
+    read = seq;
+    unread = int.parse(data['unreadCount']);
+    return true;
+  }
+}

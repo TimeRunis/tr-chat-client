@@ -1,0 +1,261 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../data/chat_api.dart';
+import '../data/account_caches.dart';
+import '../data/attachment_cache.dart';
+import '../data/chat_repository.dart';
+import '../data/device_store.dart';
+import '../domain/models.dart';
+import '../domain/network_settings.dart';
+import '../domain/registration.dart';
+import 'chat_controller.dart';
+
+class SessionController extends ChangeNotifier {
+  SessionController(
+    this.store, {
+    ChatApi Function(Uri server, [String? token])? createApi,
+    this.cacheDirectory = AttachmentCache.directory,
+  }) : _factory = createApi;
+  final Future<Directory?> Function(String key) cacheDirectory;
+  final DeviceStore store;
+  late final caches = AccountCaches(store, cacheDirectory);
+  final ChatApi Function(Uri server, [String? token])? _factory;
+  Uri? _proxy;
+  bool _ignoreCertificate = false;
+  ChatApi createApi(Uri server, [String? token]) {
+    final sameServer = server == network.server;
+    return _factory?.call(server, token) ??
+        ChatApi(
+          server,
+          token,
+          sameServer ? _proxy : null,
+          sameServer && _ignoreCertificate,
+        );
+  }
+
+  NetworkSettings get network {
+    try {
+      return NetworkSettings(
+        parseServer(address),
+        proxy: _proxy,
+        ignoreCertificate: _ignoreCertificate,
+      );
+    } on ChatError {
+      return NetworkSettings(parseServer(_defaultAddress));
+    }
+  }
+
+  Future<RegistrationMode> testConnection(NetworkSettings draft) async {
+    final api =
+        _factory?.call(draft.server) ??
+        ChatApi(draft.server, null, draft.proxy, draft.ignoreCertificate);
+    try {
+      return await api.registrationMode();
+    } finally {
+      api.close();
+    }
+  }
+
+  Future<void> saveNetwork(NetworkSettings next) async {
+    if (busy || chat != null) throw const ChatError('请先退出登录再修改连接设置', 400);
+    await store.write(NetworkSettings.storageKey, next.encode());
+    address = next.server.toString();
+    _proxy = next.proxy;
+    _ignoreCertificate = next.ignoreCertificate;
+    error = null;
+    canRestore = false;
+    notifyListeners();
+  }
+
+  static String get _defaultAddress =>
+      Platform.isAndroid ? 'http://10.0.2.2:8080' : 'http://127.0.0.1:8080';
+  static const _key = 'trchat.session';
+  String address = const String.fromEnvironment(
+    'TR_CHAT_URL',
+    defaultValue: '',
+  );
+  String? error;
+  bool busy = true, canRestore = false, restoring = true;
+  ChatController? chat;
+
+  Future<void> restore() async {
+    if (chat != null || (canRestore && busy)) return;
+    restoring = true;
+    busy = true;
+    error = null;
+    notifyListeners();
+    ChatApi? client;
+    try {
+      if (address.isEmpty) address = _defaultAddress;
+      await caches.load();
+      final config = await store.read(NetworkSettings.storageKey);
+      if (config != null) {
+        final saved = NetworkSettings.decode(config);
+        address = saved.server.toString();
+        _proxy = saved.proxy;
+        _ignoreCertificate = saved.ignoreCertificate;
+      }
+      final raw = await store.read(_key);
+      if (raw == null) return;
+      final device = jsonDecode(raw) as Json;
+      // A stored login can only be restored against its original endpoint.
+      if (address != device['server']) {
+        _proxy = null;
+        _ignoreCertificate = false;
+      }
+      address = device['server'];
+      if (config == null) {
+        // Keep the previous endpoint after an upgraded login signs out.
+        try {
+          await store.write(NetworkSettings.storageKey, network.encode());
+        } on Exception {
+          // Migrating the preference must not prevent offline access.
+        }
+      }
+      final String token = device['token'],
+          id = device['user'],
+          key = device['queue'];
+      if (token.isEmpty || id.isEmpty || key.isEmpty) {
+        throw const FormatException();
+      }
+      client = createApi(parseServer(address), token);
+      final saved = caches.accounts
+          .where((a) => a.key == key && a.id == id && a.server == address)
+          .firstOrNull;
+      final user = Person(id, saved?.name ?? device['displayName'] ?? '用户 $id');
+      final account = await caches.register(address, user, legacyKey: key);
+      await _start(client, user, account, restoreLocal: true);
+    } on ChatError catch (e) {
+      canRestore = e.status != 401;
+      error = e.message;
+      if (!canRestore) {
+        try {
+          await store.write(_key, null);
+        } catch (_) {
+          error = '登录已过期，无法清理本机记录';
+        }
+      }
+    } catch (_) {
+      error = '读取设备登录信息失败，请重新登录';
+    } finally {
+      if (chat == null) client?.close();
+      restoring = false;
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> login(
+    String server,
+    String account,
+    String password, {
+    String? failureHint,
+  }) async {
+    if (busy) return;
+    error = null;
+    busy = true;
+    notifyListeners();
+    ChatApi? client;
+    try {
+      final uri = parseServer(server);
+      address = uri.toString();
+      client = createApi(uri);
+      final result = await client.login(account.trim(), password);
+      final accountCache = await caches.register(address, result.user);
+      await store.write(
+        _key,
+        jsonEncode({
+          'server': address,
+          'user': result.user.id,
+          'displayName': result.user.name,
+          'queue': accountCache.key,
+          'token': result.token,
+        }),
+      );
+      await _start(client, result.user, accountCache);
+    } on ChatError catch (e) {
+      error = e.message;
+    } catch (_) {
+      error = '无法保存登录信息，请检查设备安全存储';
+    } finally {
+      if (failureHint != null && error != null) error = '$failureHint$error';
+      if (chat == null) client?.close();
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _start(
+    ChatApi api,
+    Person user,
+    CachedAccount account, {
+    bool restoreLocal = false,
+  }) async {
+    final key = account.key;
+    final outbox = Outbox(store, key);
+    await outbox.restore();
+    canRestore = false;
+    final directory = await cacheDirectory(key);
+    final repo = ChatRepository(
+      api,
+      user,
+      outbox,
+      cache: directory == null ? null : AttachmentCache(directory, api.files),
+      accounts: caches,
+    );
+    caches.bind(account, repo.cache);
+    final controller = ChatController(
+      repo,
+      () => signOut(expired: true),
+      restoreLocal: restoreLocal,
+    );
+    repo.restore();
+    await controller.appearance.restore();
+    await controller.alerts.restore();
+    if (!restoreLocal) {
+      repo.me = user;
+      repo.cache?.workspace.saveProfile(user);
+    }
+    chat = controller;
+    controller.start();
+  }
+
+  Future<void> signOut({bool expired = false}) async {
+    final old = chat;
+    if (old == null) return;
+    chat = null;
+    busy = true;
+    canRestore = false;
+    error = expired ? '登录已过期，请重新登录' : null;
+    old.stop();
+    caches.detach();
+    notifyListeners();
+    try {
+      await store.write(_key, null);
+      await old.alerts.stop();
+      await old.repo.cache?.close();
+    } catch (_) {
+      error = '无法清除本机登录凭据，请检查设备存储';
+    }
+    try {
+      if (!expired) {
+        await old.repo.api.logout().timeout(const Duration(seconds: 4));
+      }
+    } catch (_) {
+      error = '无法连接服务器，已在本机退出';
+    } finally {
+      old.dispose();
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    chat?.dispose();
+    super.dispose();
+  }
+}

@@ -1,0 +1,245 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../application/chat_controller.dart';
+import '../../data/chat_api.dart';
+import '../../domain/models.dart';
+import '../../domain/timeline.dart';
+import '../../ui/controls.dart';
+import '../../ui/theme.dart';
+
+enum _Action {
+  copy('复制', LucideIcons.copy),
+  edit('编辑', LucideIcons.pencil),
+  recall('撤回', LucideIcons.undo2);
+
+  const _Action(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+class MessageActions {
+  MessageActions(this.chat, this.timeline, this.message);
+  final ChatController chat;
+  final Timeline timeline;
+  final Message message;
+
+  List<_Action> get _actions => [
+    if (message.file == null) _Action.copy,
+    if (!chat.localOnly && !timeline.isRecalled(message.id)) ...[
+      if (message.editableBy(chat.me.id)) _Action.edit,
+      if (timeline.canRecall(message, chat.me.id)) _Action.recall,
+    ],
+  ];
+
+  // Retain native selection, range copy and selection handles in text bubbles.
+  Widget toolbar(BuildContext context, EditableTextState state) {
+    final owner = state.context;
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: state.contextMenuAnchors,
+      buttonItems: [
+        ...state.contextMenuButtonItems,
+        for (final action in _actions)
+          if (action != _Action.copy)
+            ContextMenuButtonItem(
+              label: action.label,
+              onPressed: () {
+                state.hideToolbar();
+                _run(owner, action);
+              },
+            ),
+      ],
+    );
+  }
+
+  Future<void> menu(BuildContext context, Offset position) async {
+    final options = _actions;
+    if (options.isEmpty) return;
+    final overlay =
+        Overlay.of(context, rootOverlay: true).context.findRenderObject()!
+            as RenderBox;
+    final action = await showMenu<_Action>(
+      context: context,
+      useRootNavigator: true,
+      position: RelativeRect.fromRect(
+        overlay.globalToLocal(position) & Size.zero,
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        for (final option in options)
+          PopupMenuItem(
+            value: option,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  option.icon,
+                  size: 17,
+                  color: option == _Action.recall ? context.ui.danger : null,
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  option.label,
+                  style: TextStyle(
+                    color: option == _Action.recall ? context.ui.danger : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (context.mounted && action != null) await _run(context, action);
+  }
+
+  Future<void> _run(BuildContext context, _Action action) async {
+    if (!chat.repo.owns(timeline) || timeline.isRecalled(message.id)) return;
+    final current = timeline.latestVersion(message);
+    switch (action) {
+      case _Action.copy:
+        await Clipboard.setData(ClipboardData(text: current.text));
+      case _Action.edit:
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => _EditMessage(chat, timeline, current),
+        );
+      case _Action.recall:
+        final mine = current.sender == chat.me.id;
+        final agree = await confirm(
+          context,
+          '撤回这条消息？',
+          current.file != null
+              ? '聊天和文件列表会隐藏这个附件，已下载的副本仍会保留。'
+              : mine
+              ? '原消息将替换为撤回提示。'
+              : '你正在撤回其他成员的消息。群成员会看到撤回提示。',
+          '确认撤回',
+        );
+        if (!agree || !context.mounted) return;
+        try {
+          await chat.recallMessage(timeline, current);
+        } on ChatError catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text(e.message)));
+          }
+        }
+    }
+  }
+}
+
+class _EditMessage extends StatefulWidget {
+  const _EditMessage(this.chat, this.timeline, this.message);
+  final ChatController chat;
+  final Timeline timeline;
+  final Message message;
+
+  @override
+  State<_EditMessage> createState() => _EditMessageState();
+}
+
+class _EditMessageState extends State<_EditMessage> {
+  late Message base = widget.message;
+  late final input = TextEditingController(text: base.text);
+  bool saving = false;
+  String? error;
+
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (saving) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await widget.chat.editMessage(widget.timeline, base, input.text);
+      if (mounted) Navigator.pop(context);
+    } on ChatError catch (e) {
+      if (mounted) {
+        setState(() {
+          saving = false;
+          error = e.message;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.chat,
+    builder: (context, _) {
+      final current = widget.timeline.latestVersion(base);
+      final changed = !saving && current.changeSeq != base.changeSeq;
+      final invalid =
+          !widget.chat.repo.owns(widget.timeline) || current.recalled;
+      return AlertDialog(
+        title: Text('编辑消息', style: context.ui.title),
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+        content: invalid
+            ? Text(current.recalled ? '这条消息已撤回' : '当前会话已失效')
+            : SizedBox(
+                width: 380,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: input,
+                      minLines: 2,
+                      maxLines: 7,
+                      autofocus: true,
+                      readOnly: saving,
+                      decoration: const InputDecoration(hintText: '输入消息内容'),
+                      onChanged: (_) => setState(() => error = null),
+                    ),
+                    if (changed) ...[
+                      const SizedBox(height: 12),
+                      Text('其他设备已修改这条消息', style: context.ui.caption),
+                      const SizedBox(height: 6),
+                      SelectableText(current.text),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () => setState(() {
+                            base = current;
+                            input.text = current.text;
+                            error = null;
+                          }),
+                          child: const Text('载入最新内容'),
+                        ),
+                      ),
+                    ] else if (error != null || widget.chat.localOnly)
+                      ErrorLine(error ?? ChatController.disconnected),
+                  ],
+                ),
+              ),
+        actions: [
+          TextButton(
+            onPressed: saving ? null : () => Navigator.pop(context),
+            child: Text(invalid ? '关闭' : '取消'),
+          ),
+          if (!invalid)
+            FilledButton(
+              onPressed:
+                  saving ||
+                      changed ||
+                      widget.chat.localOnly ||
+                      input.text.trim().isEmpty ||
+                      input.text == base.text
+                  ? null
+                  : save,
+              child: Text(saving ? '保存中…' : '保存'),
+            ),
+        ],
+      );
+    },
+  );
+}
