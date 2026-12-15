@@ -46,6 +46,21 @@ jobs:
         run: |
           flutter build ios --release --no-codesign --no-pub --dart-define="TR_CHAT_DEVICE_TYPE=$DEVICE_TYPE"
           test -x build/ios/iphoneos/Runner.app/Runner
+      - name: Verify bundle version and archive
+        run: |
+          python3 - <<'PY'
+          import pathlib, plistlib, re
+
+          spec = pathlib.Path("pubspec.yaml").read_text(encoding="utf-8")
+          version = re.search(r"""^version:[ \t]*['"]?(\d+\.\d+\.\d+)\+(\d+)['"]?[ \t]*(?:#.*)?$""", spec, re.M)
+          if not version:
+              raise SystemExit("Expected a numeric iOS version and build number in pubspec.yaml")
+          with open("build/ios/iphoneos/Runner.app/Info.plist", "rb") as f:
+              info = plistlib.load(f)
+          actual = info.get("CFBundleShortVersionString"), info.get("CFBundleVersion")
+          if actual != version.groups():
+              raise SystemExit(f"Runner.app version {actual} differs from pubspec.yaml {version.groups()}")
+          PY
           ditto -c -k --keepParent build/ios/iphoneos/Runner.app build/ios/Runner-unsigned.zip
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

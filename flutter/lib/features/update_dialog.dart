@@ -16,10 +16,12 @@ class UpdateCheck extends StatefulWidget {
     required this.child,
     required this.store,
     this.proxy,
+    this.readVersion = readInstalledVersion,
   });
   final Widget child;
   final DeviceStore store;
   final Uri? proxy;
+  final Future<String> Function() readVersion;
   @override
   State<UpdateCheck> createState() => _UpdateCheckState();
 }
@@ -33,7 +35,7 @@ class _UpdateCheckState extends State<UpdateCheck> {
 
   Future<void> check() async {
     if (!mounted) return;
-    final client = UpdateService(widget.proxy);
+    final client = UpdateService(widget.proxy, readVersion: widget.readVersion);
     try {
       const key = 'update.checked';
       final last = DateTime.tryParse(await widget.store.read(key) ?? '');
@@ -56,9 +58,15 @@ class _UpdateCheckState extends State<UpdateCheck> {
 }
 
 class UpdateDialog extends StatefulWidget {
-  const UpdateDialog(this.proxy, this.release, {super.key});
+  const UpdateDialog(
+    this.proxy,
+    this.release, {
+    super.key,
+    this.readVersion = readInstalledVersion,
+  });
   final Uri? proxy;
   final AppUpdate? release;
+  final Future<String> Function() readVersion;
   static Future<void> show(
     BuildContext context,
     Uri? proxy, {
@@ -73,7 +81,10 @@ class UpdateDialog extends StatefulWidget {
 }
 
 class _UpdateDialogState extends State<UpdateDialog> {
-  late final service = UpdateService(widget.proxy);
+  late final service = UpdateService(
+    widget.proxy,
+    readVersion: widget.readVersion,
+  );
   late AppUpdate? release = widget.release;
   final token = CancelToken();
   File? file;
@@ -94,6 +105,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
     });
     try {
       release = await service.check();
+    } on VersionUnavailable {
+      error = '无法读取当前版本，暂时无法检查更新。';
     } catch (_) {
       error = '无法检查更新，请稍后重试。';
     } finally {
@@ -150,6 +163,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
   @override
   Widget build(BuildContext context) {
     final latest = release;
+    final current = latest?.current ?? service.current;
     final asset = latest?.installer;
     return AlertDialog(
       scrollable: true,
@@ -163,8 +177,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('当前版本 $installedVersion', style: context.ui.caption),
-            const SizedBox(height: 12),
+            if (current != null) ...[
+              Text('当前版本 $current', style: context.ui.caption),
+              const SizedBox(height: 12),
+            ],
             if (latest == null && !busy && error == null) const Text('暂未发现新版本'),
             if (latest != null && latest.notes.isNotEmpty)
               Text(latest.notes, maxLines: 10, overflow: TextOverflow.ellipsis),

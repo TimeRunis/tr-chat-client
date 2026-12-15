@@ -23,6 +23,15 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let updates = FlutterMethodChannel(name: "tr_chat/updates",
+                                      binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    updates.setMethodCallHandler { call, result in
+      guard call.method == "installedVersion" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+    }
     let documents = FlutterMethodChannel(name: "tr_chat/documents",
                                         binaryMessenger: engineBridge.applicationRegistrar.messenger())
     documents.setMethodCallHandler { call, result in

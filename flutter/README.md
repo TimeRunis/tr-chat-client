@@ -63,11 +63,11 @@ fvm flutter build windows --release
 
 ### iOS
 
-[iOS 工作流](../.github/workflows/ios.yml)仅支持手动触发。在 macOS 上完成静态分析、测试和无签名构建，产物 `Runner-unsigned.zip` 保留 7 天。真机安装与商店发布需要 Apple 签名和描述文件。
+最低支持 iOS 16。[iOS 工作流](../.github/workflows/ios.yml)仅支持手动触发。在 macOS 上完成静态分析、测试、无签名构建和版本校验，产物 `Runner-unsigned.zip` 保留 7 天。真机安装与商店发布需要 Apple 签名和描述文件。
 
 ## 发布更新
 
-[更新服务](lib/data/app_update.dart)读取 GitHub Releases 的最新正式版本。标签使用与 [pubspec.yaml](pubspec.yaml) 对应的语义化版本号，可带 `v` 前缀。
+[更新服务](lib/data/app_update.dart)读取 GitHub Releases 的最新正式版本。标签使用与 [pubspec.yaml](pubspec.yaml) 对应的语义化版本号，可带 `v` 前缀。仅递增 `+` 后的构建号不会触发更新。
 
 - Android 使用通用正式 APK，平板包文件名需包含 `tablet`。
 - Windows 安装包格式为 EXE 或 MSI，文件名需包含 `setup` 或 `installer`。
