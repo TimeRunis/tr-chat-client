@@ -8,6 +8,7 @@ import '../data/account_caches.dart';
 import '../data/attachment_cache.dart';
 import '../data/chat_repository.dart';
 import '../data/device_store.dart';
+import '../data/windows_sessions.dart';
 import '../domain/models.dart';
 import '../domain/network_settings.dart';
 import '../domain/registration.dart';
@@ -18,7 +19,10 @@ class SessionController extends ChangeNotifier {
     this.store, {
     ChatApi Function(Uri server, [String? token])? createApi,
     this.cacheDirectory = AttachmentCache.directory,
+    this.windows,
   }) : _factory = createApi;
+  final WindowsSessions? windows;
+  bool get _ownsSession => windows?.primary ?? true;
   final Future<Directory?> Function(String key) cacheDirectory;
   final DeviceStore store;
   late final caches = AccountCaches(store, cacheDirectory);
@@ -61,7 +65,13 @@ class SessionController extends ChangeNotifier {
 
   Future<void> saveNetwork(NetworkSettings next) async {
     if (busy || chat != null) throw const ChatError('请先退出登录再修改连接设置', 400);
-    await store.write(NetworkSettings.storageKey, next.encode());
+    if (await windows?.claimPrimary() ?? true) {
+      try {
+        await store.write(NetworkSettings.storageKey, next.encode());
+      } finally {
+        windows?.release();
+      }
+    }
     address = next.server.toString();
     _proxy = next.proxy;
     _ignoreCertificate = next.ignoreCertificate;
@@ -81,6 +91,12 @@ class SessionController extends ChangeNotifier {
   bool busy = true, canRestore = false, restoring = true;
   ChatController? chat;
 
+  String _occupied(Json device) {
+    final account = device['account'];
+    if (account != null) return '当前已登录账号 $account，请使用其他账号登录';
+    return '当前已登录账号 ${device['displayName'] ?? '用户'} · ${device['user']}，请在原窗口重新登录一次后再添加其他账号';
+  }
+
   Future<void> restore() async {
     if (chat != null || (canRestore && busy)) return;
     restoring = true;
@@ -98,15 +114,29 @@ class SessionController extends ChangeNotifier {
         _proxy = saved.proxy;
         _ignoreCertificate = saved.ignoreCertificate;
       }
+      final primary = await windows?.claimPrimary() ?? true;
       final raw = await store.read(_key);
       if (raw == null) return;
       final device = jsonDecode(raw) as Json;
+      if (!primary) {
+        canRestore = false;
+        error = _occupied(device);
+        return;
+      }
       // A stored login can only be restored against its original endpoint.
       if (address != device['server']) {
         _proxy = null;
         _ignoreCertificate = false;
       }
       address = device['server'];
+      final login = device['account'] as String?;
+      if (windows != null &&
+          login != null &&
+          !await windows!.claimAccount(parseServer(address), login)) {
+        canRestore = false;
+        error = _occupied(device);
+        return;
+      }
       if (config == null) {
         // Keep the previous endpoint after an upgraded login signs out.
         try {
@@ -141,7 +171,10 @@ class SessionController extends ChangeNotifier {
     } catch (_) {
       error = '读取设备登录信息失败，请重新登录';
     } finally {
-      if (chat == null) client?.close();
+      if (chat == null) {
+        client?.close();
+        windows?.release();
+      }
       restoring = false;
       busy = false;
       notifyListeners();
@@ -154,7 +187,7 @@ class SessionController extends ChangeNotifier {
     String password, {
     String? failureHint,
   }) async {
-    if (busy) return;
+    if (busy || chat != null) return;
     error = null;
     busy = true;
     notifyListeners();
@@ -162,19 +195,42 @@ class SessionController extends ChangeNotifier {
     try {
       final uri = parseServer(server);
       address = uri.toString();
+      if (windows != null) {
+        if (!await windows!.claimPrimary()) {
+          final raw = await store.read(_key);
+          if (raw != null) {
+            final active = jsonDecode(raw) as Json;
+            // Older credentials have no account name to compare before POST.
+            if (active['server'] == address && active['account'] == null) {
+              error = _occupied(active);
+              return;
+            }
+          }
+        }
+        if (!await windows!.claimAccount(uri, account)) {
+          error = '当前已登录账号 ${account.trim()}，请使用其他账号登录';
+          return;
+        }
+      }
       client = createApi(uri);
       final result = await client.login(account.trim(), password);
+      if (windows != null) await caches.load();
       final accountCache = await caches.register(address, result.user);
-      await store.write(
-        _key,
-        jsonEncode({
-          'server': address,
-          'user': result.user.id,
-          'displayName': result.user.name,
-          'queue': accountCache.key,
-          'token': result.token,
-        }),
-      );
+      // Additional windows keep their login in memory. They must never
+      // replace the first window's saved credentials or connection settings.
+      if (_ownsSession) {
+        await store.write(
+          _key,
+          jsonEncode({
+            'server': address,
+            'user': result.user.id,
+            'displayName': result.user.name,
+            if (windows != null) 'account': account.trim(),
+            'queue': accountCache.key,
+            'token': result.token,
+          }),
+        );
+      }
       await _start(client, result.user, accountCache);
     } on ChatError catch (e) {
       error = e.message;
@@ -182,7 +238,10 @@ class SessionController extends ChangeNotifier {
       error = '无法保存登录信息，请检查设备安全存储';
     } finally {
       if (failureHint != null && error != null) error = '$failureHint$error';
-      if (chat == null) client?.close();
+      if (chat == null) {
+        client?.close();
+        windows?.release();
+      }
       busy = false;
       notifyListeners();
     }
@@ -235,7 +294,7 @@ class SessionController extends ChangeNotifier {
     caches.detach();
     notifyListeners();
     try {
-      await store.write(_key, null);
+      if (_ownsSession) await store.write(_key, null);
       await old.alerts.stop();
       await old.repo.cache?.close();
     } catch (_) {
@@ -249,6 +308,7 @@ class SessionController extends ChangeNotifier {
       error = '无法连接服务器，已在本机退出';
     } finally {
       old.dispose();
+      windows?.release();
       busy = false;
       notifyListeners();
     }
@@ -257,6 +317,7 @@ class SessionController extends ChangeNotifier {
   @override
   void dispose() {
     chat?.dispose();
+    windows?.release();
     super.dispose();
   }
 }

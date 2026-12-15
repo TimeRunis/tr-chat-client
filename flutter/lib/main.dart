@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'application/session_controller.dart';
@@ -5,6 +7,7 @@ import 'application/background_refresh.dart';
 import 'data/device_notifications.dart';
 import 'application/desktop_window.dart';
 import 'data/device_store.dart';
+import 'data/windows_sessions.dart';
 import 'features/conversations/workspace.dart';
 import 'features/login/login_page.dart';
 import 'features/update_dialog.dart';
@@ -36,7 +39,13 @@ class TrChat extends StatefulWidget {
 }
 
 class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
-  late final session = SessionController(widget.store);
+  late final windows = Platform.isWindows && widget.store is SecureStore
+      ? WindowsSessions()
+      : null;
+  late final session = SessionController(
+    windows == null ? widget.store : WindowsStore(widget.store, windows!),
+    windows: windows,
+  );
   final messenger = GlobalKey<ScaffoldMessengerState>();
 
   Future<void> changeTheme(ThemeMode mode) async {
@@ -97,7 +106,7 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
             ? const Scaffold(body: Busy())
             : UpdateCheck(
                 proxy: session.network.proxy,
-                store: widget.store,
+                store: session.store,
                 child: chat != null
                     ? Workspace(
                         chat,
