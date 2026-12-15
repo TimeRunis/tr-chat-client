@@ -10,6 +10,7 @@ import 'package:pub_semver/pub_semver.dart';
 
 import 'network_client.dart';
 import 'chat_api.dart';
+import 'windows_update.dart';
 
 const repository = 'TimeRunis/tr-chat-client';
 const releases = 'https://github.com/$repository/releases';
@@ -79,8 +80,8 @@ class AppUpdate {
           continue;
         }
       } else if (platform == 'windows') {
-        if (!{'msi', 'exe'}.contains(extension) ||
-            !name.contains('setup') && !name.contains('installer')) {
+        if (name != 'tr-chat-$version-windows-x64.zip' ||
+            asset['browser_download_url'] != '$releases/download/$tag/$name') {
           continue;
         }
       } else {
@@ -181,7 +182,8 @@ class UpdateService {
       '${(await getTemporaryDirectory()).path}/tr-updates',
     ).create(recursive: true);
     final dir = await root.createTemp('release-');
-    final file = File('${dir.path}/setup.${asset.extension}');
+    final name = asset.extension == 'zip' ? 'update.zip' : 'setup.apk';
+    final file = File('${dir.path}/$name');
     try {
       var url = asset.url;
       for (var hop = 0; hop < 4; hop++) {
@@ -222,19 +224,14 @@ class UpdateService {
     }
   }
 
-  Future<bool> install(File file) async {
+  Future<bool> install(File file, Installer asset, CancelToken token) async {
     if (Platform.isAndroid) {
       return await _updates.invokeMethod<bool>('install', file.path) ?? false;
     }
-    if (!Platform.isWindows) throw UnsupportedError('installer');
-    if (file.path.endsWith('.msi')) {
-      await Process.start('msiexec.exe', [
-        '/i',
-        file.path,
-      ], mode: ProcessStartMode.detached);
-    } else {
-      await Process.start(file.path, [], mode: ProcessStartMode.detached);
+    if (!Platform.isWindows || asset.extension != 'zip') {
+      throw UnsupportedError('installer');
     }
+    await WindowsUpdate.apply(file, asset.hash, token);
     return true;
   }
 

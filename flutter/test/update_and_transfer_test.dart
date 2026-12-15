@@ -22,6 +22,10 @@ void main() {
           'tablet.apk',
           'app-release.apk',
           'tr-chat-setup.exe',
+          'tr-chat-setup.msi',
+          'tr-chat-0.10.0-windows-arm64.zip',
+          'tr-chat-0.9.2-windows-x64.zip',
+          'tr-chat-0.10.0-windows-x64.zip',
         ])
           {
             'name': name,
@@ -51,8 +55,8 @@ void main() {
         data,
         platform: 'windows',
         current: '0.9.2',
-      )!.installer!.extension,
-      'exe',
+      )!.installer!.url.pathSegments.last,
+      'tr-chat-0.10.0-windows-x64.zip',
     );
     expect(
       AppUpdate.parse(data, platform: 'ios', current: '0.9.2')!.installer,

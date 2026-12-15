@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../data/app_update.dart';
 import '../data/device_store.dart';
+import '../data/windows_update.dart';
 import '../ui/file_card.dart';
 import '../ui/theme.dart';
 import '../ui/motion.dart';
@@ -88,6 +89,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
   late AppUpdate? release = widget.release;
   final token = CancelToken();
   File? file;
+  bool get portable => release?.installer?.extension == 'zip';
   bool busy = false;
   double? progress;
   String? error;
@@ -134,14 +136,28 @@ class _UpdateDialogState extends State<UpdateDialog> {
             setState(() => progress = value);
           }
         });
-        if (!mounted || token.isCancelled) return;
-        if (!await service.install(file!)) {
+        if (!mounted || token.isCancelled) {
+          if (portable) await WindowsUpdate.discardDownload(file!);
+          return;
+        }
+        if (portable) setState(() => progress = null);
+        if (!await service.install(file!, asset, token)) {
           error = '请允许 TR Chat 安装应用，返回后点「继续安装」。';
           return;
         }
       }
       if (mounted) Navigator.pop(context);
+    } on OtherWindowsOpen {
+      error = '请先关闭此目录下的其他 TR Chat 窗口，再重试更新。';
+    } on FileSystemException {
+      error = portable
+          ? '请检查磁盘空间及程序目录的写入权限，或从发布页下载 ZIP 并解压到可写目录。'
+          : '更新未完成，请检查存储空间后重试。';
     } catch (_) {
+      if (portable && file != null) {
+        await WindowsUpdate.discardDownload(file!);
+        file = null;
+      }
       error = asset == null ? '无法打开发布页。' : '更新未完成，请重试或前往发布页下载。';
     } finally {
       if (mounted) {
@@ -156,6 +172,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
   @override
   void dispose() {
     token.cancel();
+    if (portable && file != null) WindowsUpdate.discardDownload(file!);
     service.close();
     super.dispose();
   }
@@ -187,9 +204,17 @@ class _UpdateDialogState extends State<UpdateDialog> {
             if (asset != null) ...[
               const SizedBox(height: 8),
               Text(
-                '安装包 ${readableSize(asset.size)} · 下载后校验 SHA-256',
+                '${portable ? "ZIP 压缩包" : "安装包"} ${readableSize(asset.size)} · 下载后校验 SHA-256',
                 style: context.ui.caption,
               ),
+              if (portable) ...[
+                const SizedBox(height: 8),
+                Text(
+                  busy && file != null
+                      ? '正在校验并解压更新…'
+                      : '解压完成后将自动重启 TR Chat。请先关闭其他窗口。',
+                ),
+              ],
             ],
             if (busy) ...[
               const SizedBox(height: 12),
@@ -233,6 +258,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
             child: Text(
               asset == null
                   ? '前往发布页'
+                  : portable
+                  ? (error == null ? '下载并解压' : '重试更新')
                   : file == null
                   ? '下载并安装'
                   : '继续安装',

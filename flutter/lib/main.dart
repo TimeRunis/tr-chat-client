@@ -8,13 +8,17 @@ import 'data/device_notifications.dart';
 import 'application/desktop_window.dart';
 import 'data/device_store.dart';
 import 'data/windows_sessions.dart';
+import 'data/windows_update.dart';
 import 'features/conversations/workspace.dart';
 import 'features/login/login_page.dart';
 import 'features/update_dialog.dart';
 import 'ui/controls.dart';
 import 'ui/theme.dart';
 
-void main() => runApp(const TrChat());
+void main() {
+  if (Platform.isWindows) WindowsUpdate.registerInstance();
+  runApp(const TrChat());
+}
 
 @pragma('vm:entry-point')
 Future<void> backgroundRefresh() async {

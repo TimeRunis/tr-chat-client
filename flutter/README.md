@@ -59,7 +59,7 @@ fvm flutter build apk --release --dart-define=TR_CHAT_DEVICE_TYPE=tablet
 fvm flutter build windows --release
 ```
 
-分发 x64 版本时打包整个 `build/windows/x64/runner/Release/` 目录，包含可执行文件、动态库和 `data/`。
+将 `build/windows/x64/runner/Release/` 中的 `tr_chat.exe`、运行所需的 DLL 和完整的 `data/`（含 `tr_chat_update.exe`）放到 ZIP 的 `TR Chat/` 目录下。分发时一并提供 x64 版 Visual C++ 运行库。
 
 ### iOS
 
@@ -70,10 +70,10 @@ fvm flutter build windows --release
 [更新服务](lib/data/app_update.dart)读取 GitHub Releases 的最新正式版本。标签使用与 [pubspec.yaml](pubspec.yaml) 对应的语义化版本号，可带 `v` 前缀。仅递增 `+` 后的构建号不会触发更新。
 
 - Android 使用通用正式 APK，平板包文件名需包含 `tablet`。
-- Windows 安装包格式为 EXE 或 MSI，文件名需包含 `setup` 或 `installer`。
+- Windows x64 使用 `tr-chat-<版本号>-windows-x64.zip`。客户端在程序目录内解压，等待当前窗口退出后替换程序文件并重启。更新时目录需可写，且同一目录下只能运行一个实例。
 - iOS 仅提供 GitHub 发布页链接。
 
-客户端按 GitHub 提供的文件大小和 SHA-256 校验安装包。缺少可校验的安装包时，更新入口指向发布页。
+客户端按 GitHub 提供的文件大小和 SHA-256 校验更新包。缺少可校验的更新包时，更新入口指向发布页。
 
 ## 素材许可
 

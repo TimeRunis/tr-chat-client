@@ -39,3 +39,14 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+# Run out of a temporary directory while replacing the portable application.
+# Link the runtime statically so this process never needs the app's DLLs.
+add_executable(tr_chat_update WIN32 "portable_update.cpp")
+set_property(TARGET tr_chat_update PROPERTY RUNTIME_OUTPUT_DIRECTORY
+  "${CMAKE_CURRENT_BINARY_DIR}/updates")
+target_compile_features(tr_chat_update PRIVATE cxx_std_17)
+target_compile_options(tr_chat_update PRIVATE /W4 /WX /utf-8)
+set_property(TARGET tr_chat_update PROPERTY MSVC_RUNTIME_LIBRARY
+  "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_dependencies(${BINARY_NAME} tr_chat_update)
