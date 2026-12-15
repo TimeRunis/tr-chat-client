@@ -117,11 +117,10 @@ class _ThumbnailState extends State<Thumbnail> {
 
   void _retryOnline() {
     if (localAttempt &&
-        !widget.chat.localOnly &&
+        widget.chat.canSend(widget.timeline) &&
         missing &&
         image == null &&
-        localVideo == null &&
-        widget.chat.repo.owns(widget.timeline)) {
+        localVideo == null) {
       load();
     }
   }

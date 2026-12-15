@@ -31,6 +31,7 @@ class Uploads {
   void reconcile() {
     for (final item in _running.keys) {
       if (repo.closed ||
+          repo.rooms[item.roomId]?.room.readOnly == true ||
           repo.rooms[item.roomId]?.room.membership != item.membership ||
           !repo.outbox.items.containsKey(item.clientId)) {
         cancel(item);
@@ -42,7 +43,7 @@ class Uploads {
     final file = item.file!;
     final token = _running[item]!;
     void check() {
-      if (token.isCancelled || !repo.owns(t) || !t.pending.contains(item)) {
+      if (token.isCancelled || !repo.live(t) || !t.pending.contains(item)) {
         throw const ChatError('上传已取消', 499);
       }
     }
@@ -100,6 +101,7 @@ class Uploads {
         if (!rows.any(
           (r) =>
               r['conversationId'] == item.roomId &&
+              r['readOnly'] != true &&
               r['membershipId'] == item.membership,
         )) {
           throw const ChatError('当前加入身份已失效', 403);

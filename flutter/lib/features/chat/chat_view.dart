@@ -180,7 +180,7 @@ class _ChatViewState extends State<ChatView> {
   }
 
   bool _send(String text) {
-    if (chat.localOnly) return false;
+    if (!chat.canSend(t)) return false;
     if (utf8.encode(text).length > 16384) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('消息超过 16 KiB，请分段发送')));
@@ -224,8 +224,7 @@ class _ChatViewState extends State<ChatView> {
         mounted &&
         t == recipient &&
         chat.active == recipient &&
-        chat.repo.owns(recipient) &&
-        !chat.localOnly;
+        chat.canSend(recipient);
     try {
       final paths = await LocalFiles.chooseFiles();
       if (paths.isEmpty || !mounted || !current()) return;
@@ -247,8 +246,7 @@ class _ChatViewState extends State<ChatView> {
     bool current() =>
         mounted &&
         controller.active == recipient &&
-        controller.repo.owns(recipient) &&
-        !controller.localOnly;
+        controller.canSend(recipient);
     if (!current()) return;
     final prepared = <PendingFile>[];
     final errors = <String>[];
@@ -287,7 +285,7 @@ class _ChatViewState extends State<ChatView> {
           MaterialPageRoute(builder: (_) => MediaPicker(t.room.title)),
         );
     if (files == null) return;
-    if (!mounted || !chat.repo.owns(t) || chat.localOnly) {
+    if (!mounted || !chat.canSend(t)) {
       for (final file in files) {
         await LocalFiles.release(file.path);
       }
@@ -307,7 +305,7 @@ class _ChatViewState extends State<ChatView> {
             )
           : await LocalFiles.pick();
       final file = selected;
-      if (!mounted || file == null || !chat.repo.owns(t)) return;
+      if (!mounted || file == null || !chat.canSend(t)) return;
       final image = file.category == FileCategory.image;
       var original = false;
       final send = await showPanel<bool>(
@@ -347,14 +345,14 @@ class _ChatViewState extends State<ChatView> {
           ),
         ),
       );
-      if (!mounted || send != true || !chat.repo.owns(t)) return;
+      if (!mounted || send != true || !chat.canSend(t)) return;
       final staged = await LocalFiles.prepare(
         File(file.path),
         file.name,
         compress: image && !original,
         thumbnail: file.thumbnail,
       );
-      if (!mounted || !chat.repo.owns(t) || chat.localOnly) {
+      if (!mounted || !chat.canSend(t)) {
         await LocalFiles.release(staged.path);
         return;
       }
@@ -381,7 +379,7 @@ class _ChatViewState extends State<ChatView> {
   }
 
   void _mention(Person person, {TextRange? replace}) {
-    if (chat.localOnly) return;
+    if (!chat.canSend(t)) return;
     _closeTray();
     final text = draft.text;
     final range =
@@ -453,9 +451,9 @@ class _ChatViewState extends State<ChatView> {
     final count = items.length + t.pending.length;
     if (count == 0) {
       return EmptyView(
-        chat.localOnly ? '本机暂无聊天记录' : '还没有消息',
+        !chat.canSend(t) ? '本机暂无聊天记录' : '还没有消息',
         icon: LucideIcons.messageCircle,
-        hint: chat.localOnly ? null : '发一条消息，开始聊天',
+        hint: !chat.canSend(t) ? null : '发一条消息，开始聊天',
       );
     }
     return CustomScrollView(
@@ -565,7 +563,11 @@ class _ChatViewState extends State<ChatView> {
         },
       ),
       mentions: mentions,
-      avatar: PersonAvatar(chat, person, onMention: () => _mention(person)),
+      avatar: PersonAvatar(
+        chat,
+        person,
+        onMention: t.room.readOnly ? null : () => _mention(person),
+      ),
       mine: m.sender == chat.me.id,
       text: m.text,
       time: m.time,
@@ -623,10 +625,10 @@ class _ChatViewState extends State<ChatView> {
     });
     final windows = Theme.of(context).platform == TargetPlatform.windows;
     final content = PopScope(
-      canPop: !tray && widget.onBack == null,
+      canPop: (!tray || room.readOnly) && widget.onBack == null,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (tray) {
+        if (tray && !room.readOnly) {
           _closeTray();
         } else {
           widget.onBack?.call();
@@ -663,7 +665,8 @@ class _ChatViewState extends State<ChatView> {
                     style: ui.title,
                   ),
                 ),
-                if (chat.localOnly && chat.repo.cache != null)
+                if ((chat.localOnly || room.readOnly) &&
+                    chat.repo.cache != null)
                   ToolButton(
                     LucideIcons.folderOpen,
                     '已缓存文件',
@@ -760,7 +763,37 @@ class _ChatViewState extends State<ChatView> {
                                 ],
                               ),
                             ),
-                            if (!chat.localOnly)
+                            if (room.readOnly)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      LucideIcons.lockKeyhole,
+                                      color: ui.muted,
+                                      size: 15,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '私聊已结束，仅可查看本机记录',
+                                        style: ui.caption,
+                                      ),
+                                    ),
+                                    if (room.peer != null && !chat.localOnly)
+                                      PanelAnchor(
+                                        builder: (source) => TextButton(
+                                          onPressed: () =>
+                                              _friend(source, room.peer!),
+                                          child: const Text('重新申请'),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              )
+                            else if (!chat.localOnly)
                               Padding(
                                 padding: const EdgeInsets.only(
                                   bottom: 14,
@@ -777,7 +810,7 @@ class _ChatViewState extends State<ChatView> {
                                       !Platform.isAndroid && !Platform.isIOS,
                                 ),
                               ),
-                            if (!windows) _attachments(),
+                            if (!windows && !room.readOnly) _attachments(),
                           ],
                         ),
                       ),
@@ -795,7 +828,7 @@ class _ChatViewState extends State<ChatView> {
       recipient: room.title,
       enabled:
           widget.workspaceVisible &&
-          !chat.localOnly &&
+          chat.canSend(t) &&
           chat.active == t &&
           ModalRoute.isCurrentOf(context) == true &&
           (_entrance?.isCompleted ?? true),

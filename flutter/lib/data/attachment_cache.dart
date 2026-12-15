@@ -48,6 +48,7 @@ class AttachmentCache {
   late final workspace = WorkspaceCache(root);
   bool localOnly;
   static const uncached = ChatError('文件尚未缓存，连接服务器后可查看', 409);
+  static const unavailable = ChatError('私聊已结束，此文件未缓存到本机', 409);
   final _avatars = <String, Future<Uint8List>>{};
   static final _avatarScope = _hash('avatars');
   int _avatarGeneration = 0;
@@ -161,9 +162,9 @@ class AttachmentCache {
   }
 
   Future<Uint8List> thumbnail(Conversation room, Attachment file) async {
-    if (localOnly) {
+    if (localOnly || room.readOnly) {
       final existing = await lookup(room, file, thumb: true);
-      if (existing == null) throw uncached;
+      if (existing == null) throw room.readOnly ? unavailable : uncached;
       return existing.readAsBytes();
     }
     return (await _get(room, file, thumb: true)).readAsBytes();
@@ -177,6 +178,7 @@ class AttachmentCache {
     // A cached original should never wait behind a network download.
     final cached = await lookup(room, file);
     if (cached != null) return cached;
+    if (room.readOnly) throw unavailable;
     if (localOnly) throw uncached;
     return _get(room, file, progress: progress);
   }
@@ -187,7 +189,7 @@ class AttachmentCache {
     File? source,
     Uint8List? preview,
   }) async {
-    if (_closed || (localOnly && source == null)) return;
+    if (_closed || room.readOnly || (localOnly && source == null)) return;
     Future<void> fill(bool thumb) async {
       try {
         await _get(
@@ -491,6 +493,8 @@ class AttachmentCache {
     _removed.add(scope);
     return _cancel(scope: scope);
   }
+
+  Future<void> stopTransfers(Conversation room) => _cancel(scope: _scope(room));
 
   Future<void> _cancel({String? scope, Set<CacheKind>? kinds}) async {
     bool matches(_Key key) =>

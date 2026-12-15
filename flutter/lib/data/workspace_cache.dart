@@ -155,7 +155,7 @@ class WorkspaceCache extends CacheDatabase {
       [
         room.id,
         room.membership,
-        room.visibleFrom,
+        room.localFrom,
         ?before,
         if (category != FileCategory.all) category.name,
       ],
@@ -163,7 +163,7 @@ class WorkspaceCache extends CacheDatabase {
       try {
         final f = GroupFile.fromJson(jsonDecode(row['entry']));
         if (f.roomId == room.id &&
-            f.seq >= room.visibleFrom &&
+            f.seq >= room.localFrom &&
             (before == null || f.seq < before)) {
           result.add(f);
         }

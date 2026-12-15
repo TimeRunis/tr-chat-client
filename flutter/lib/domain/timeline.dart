@@ -21,7 +21,8 @@ class Timeline {
   int get recallCount => _recalled.length;
 
   bool canRecall(Message m, String user) {
-    if (m.recalled ||
+    if (room.readOnly ||
+        m.recalled ||
         isRecalled(m.id) ||
         m.roomId != room.id ||
         m.seq < room.visibleFrom) {
@@ -138,6 +139,13 @@ class Timeline {
 
   void replaceSummary(Conversation next) {
     assert(room.membership == next.membership);
+    if (next.readOnly) {
+      pending.clear();
+      draft = '';
+      mentions.discardRead(next.latest);
+      room = next;
+      return;
+    }
     if (next.last case final m?) next.last = applyVersion(m);
     if (next.read < room.read) {
       next.read = room.read;

@@ -29,7 +29,7 @@ class MessageActions {
 
   List<_Action> get _actions => [
     if (message.file == null) _Action.copy,
-    if (!chat.localOnly && !timeline.isRecalled(message.id)) ...[
+    if (chat.canSend(timeline) && !timeline.isRecalled(message.id)) ...[
       if (message.editableBy(chat.me.id)) _Action.edit,
       if (timeline.canRecall(message, chat.me.id)) _Action.recall,
     ],
@@ -170,13 +170,19 @@ class _EditMessageState extends State<_EditMessage> {
       final current = widget.timeline.latestVersion(base);
       final changed = !saving && current.changeSeq != base.changeSeq;
       final invalid =
-          !widget.chat.repo.owns(widget.timeline) || current.recalled;
+          !widget.chat.repo.live(widget.timeline) || current.recalled;
       return AlertDialog(
         title: Text('编辑消息', style: context.ui.title),
         scrollable: true,
         insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
         content: invalid
-            ? Text(current.recalled ? '这条消息已撤回' : '当前会话已失效')
+            ? Text(
+                current.recalled
+                    ? '这条消息已撤回'
+                    : widget.timeline.room.readOnly
+                    ? '当前私聊为只读'
+                    : '当前会话已失效',
+              )
             : SizedBox(
                 width: 380,
                 child: Column(

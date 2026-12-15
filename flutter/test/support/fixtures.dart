@@ -408,7 +408,7 @@ class PreviewApi extends ChatApi {
   @override
   Future<Person> lookup(String account) async => lin;
   @override
-  Future<Conversation> create({
+  Future<ConversationResult> create({
     required String requestId,
     String? peer,
     String? title,
@@ -416,7 +416,21 @@ class PreviewApi extends ChatApi {
     bool openJoin = false,
     List<String> members = const [],
   }) async {
-    if (peer != null) return Conversation.fromJson(rows[peer == '3' ? 3 : 1]);
+    if (peer != null) {
+      final row = rows
+          .where((entry) => entry['peer']?['userId'] == peer)
+          .firstOrNull;
+      if (row != null && row['readOnly'] != true) {
+        return Conversation.fromJson(row);
+      }
+      return Invitation.fromJson({
+        'kind': 'direct',
+        'state': 'pending',
+        'invitationId': requestId,
+        'conversationId': row?['conversationId'] ?? 'direct-$peer',
+        'inviteeId': peer,
+      });
+    }
     final id = '${rows.length + 1}';
     final row = summary(id: id, title: title!, membership: 'm$id', latest: 0);
     row['historyPolicy'] = historyPolicy.toJson();
@@ -454,6 +468,21 @@ class PreviewApi extends ChatApi {
       );
     }
     return (items: items, next: null);
+  }
+
+  @override
+  Future<void> deleteDirect(Conversation room) async {
+    final row = rows
+        .where(
+          (r) =>
+              r['conversationId'] == room.id &&
+              r['membershipId'] == room.membership &&
+              r['kind'] == 'direct',
+        )
+        .firstOrNull;
+    if (row == null) throw const ChatError('私聊已失效', 403);
+    rows.remove(row);
+    messages.remove(room.id);
   }
 
   @override

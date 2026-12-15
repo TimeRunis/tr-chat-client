@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../domain/models.dart';
 import '../../data/local_files.dart';
 import '../../ui/media_bubble.dart';
+import '../../ui/bubble_press.dart';
 import '../../ui/controls.dart';
 import '../../ui/chat_colors.dart';
 import '../../ui/file_card.dart';
@@ -145,65 +146,70 @@ class MessageRow extends StatelessWidget {
                             ],
                           ),
                         ),
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onLongPressStart: actions == null
-                            ? null
-                            : (details) => actions!.menu(
-                                context,
-                                details.globalPosition,
-                              ),
-                        onSecondaryTapUp: actions == null
-                            ? null
-                            : (details) => actions!.menu(
-                                context,
-                                details.globalPosition,
-                              ),
-                        child: switch ((thumbnail, file, pending?.file)) {
-                          (final Widget preview, _, _) => Semantics(
-                            button: true,
-                            label:
-                                '${file!.video ? '播放视频' : '查看图片'} ${file!.name}',
-                            child: GestureDetector(onTap: open, child: preview),
-                          ),
-                          (_, final Attachment attachment, _) => FileCard(
-                            attachment.name,
-                            attachment.size,
-                            onTap: open,
-                            action: '下载文件',
-                          ),
-                          (_, _, final PendingFile upload) when media =>
-                            MediaUploadBubble(
-                              progress: upload.progress,
-                              failed: failed,
-                              onCancel: uploading ? cancel : null,
-                              child: LocalMediaThumbnail(
-                                upload,
-                                key: ObjectKey(upload),
+                      BubblePress(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onLongPressEnd: actions == null
+                              ? null
+                              : (details) => actions!.menu(
+                                  context,
+                                  details.globalPosition,
+                                ),
+                          onSecondaryTapUp: actions == null
+                              ? null
+                              : (details) => actions!.menu(
+                                  context,
+                                  details.globalPosition,
+                                ),
+                          child: switch ((thumbnail, file, pending?.file)) {
+                            (final Widget preview, _, _) => Semantics(
+                              button: true,
+                              label:
+                                  '${file!.video ? '播放视频' : '查看图片'} ${file!.name}',
+                              child: GestureDetector(
+                                onTap: open,
+                                child: preview,
                               ),
                             ),
-                          (_, _, final PendingFile upload) => FileCard(
-                            upload.name,
-                            upload.size,
-                            progress: uploading ? upload.progress : null,
-                            action: uploading
-                                ? '上传中 ${(upload.progress * 100).floor()}%'
-                                : null,
-                            cancel: uploading ? cancel : null,
-                          ),
-                          _ => GestureDetector(
-                            onLongPress: failed ? retry : null,
-                            child: TextBubble(
-                              mine: mine,
-                              builder: (style) => mentions.render(
-                                context,
-                                text,
-                                style,
-                                toolbar: actions?.toolbar,
+                            (_, final Attachment attachment, _) => FileCard(
+                              attachment.name,
+                              attachment.size,
+                              onTap: open,
+                              action: '下载文件',
+                            ),
+                            (_, _, final PendingFile upload) when media =>
+                              MediaUploadBubble(
+                                progress: upload.progress,
+                                failed: failed,
+                                onCancel: uploading ? cancel : null,
+                                child: LocalMediaThumbnail(
+                                  upload,
+                                  key: ObjectKey(upload),
+                                ),
+                              ),
+                            (_, _, final PendingFile upload) => FileCard(
+                              upload.name,
+                              upload.size,
+                              progress: uploading ? upload.progress : null,
+                              action: uploading
+                                  ? '上传中 ${(upload.progress * 100).floor()}%'
+                                  : null,
+                              cancel: uploading ? cancel : null,
+                            ),
+                            _ => GestureDetector(
+                              onLongPress: failed ? retry : null,
+                              child: TextBubble(
+                                mine: mine,
+                                builder: (style) => mentions.render(
+                                  context,
+                                  text,
+                                  style,
+                                  toolbar: actions?.toolbar,
+                                ),
                               ),
                             ),
-                          ),
-                        },
+                          },
+                        ),
                       ),
                       if (editedAt case final date?)
                         Padding(

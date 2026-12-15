@@ -19,11 +19,11 @@ class PersonAvatar extends StatelessWidget {
   });
   final Person person;
   final ChatController chat;
-  final VoidCallback onMention;
+  final VoidCallback? onMention;
   @override
   Widget build(BuildContext context) => Semantics(
     label: '${person.name}的头像',
-    hint: '点击查看用户详情，长按提及',
+    hint: onMention == null ? '点击查看用户详情' : '点击查看用户详情，长按提及',
     button: true,
     child: PanelAnchor(
       builder: (source) => InkWell(
@@ -38,7 +38,7 @@ class PersonAvatar extends StatelessWidget {
               person.name,
               person.avatarUrl,
               size: 32,
-              userId: person.id,
+              userId: onMention == null ? null : person.id,
             ),
           ),
         ),
@@ -67,7 +67,39 @@ class UserDetails extends StatefulWidget {
 class _UserDetailsState extends State<UserDetails> {
   final id = ChatApi.newId();
   bool busy = false;
+  bool deleting = false;
   String? error;
+
+  Future<void> remove(Timeline direct) async {
+    final readOnly = direct.room.readOnly;
+    final name = direct.room.title;
+    final agreed = await confirm(
+      context,
+      '删除与「$name」的私聊？',
+      readOnly
+          ? '此会话将从你的会话列表中移除，待处理的私聊申请也会取消。'
+          : '将解除私聊关系并永久清空双方的云端聊天记录和附件。重新添加后也无法恢复。对方仍能查看已缓存的内容。',
+      '确认删除',
+    );
+    if (!agreed || !mounted) return;
+    setState(() {
+      deleting = true;
+      error = null;
+    });
+    try {
+      await widget.chat.deleteDirect(direct);
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context);
+      }
+    } on ChatError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        deleting = false;
+        error = e.message;
+      });
+    }
+  }
+
   Future<void> submit() async {
     final chat = widget.chat;
     setState(() => busy = true);
@@ -103,6 +135,7 @@ class _UserDetailsState extends State<UserDetails> {
           .where((t) => !t.room.group && t.room.peer?.id == widget.person.id)
           .firstOrNull;
       final person = direct?.room.peer ?? widget.person;
+      final readOnly = direct?.room.readOnly == true;
       final pending = chat.sentInvitations.containsValue(person.id);
       final online = chat.isOnline(person.id);
       return PanelDialog(
@@ -115,7 +148,7 @@ class _UserDetailsState extends State<UserDetails> {
                 chat,
                 person.name,
                 person.avatarUrl,
-                userId: person.id,
+                userId: readOnly ? null : person.id,
                 size: 76,
               ),
             ),
@@ -127,7 +160,9 @@ class _UserDetailsState extends State<UserDetails> {
             ),
             const SizedBox(height: 6),
             Text(
-              'ID ${person.id}  ·  ${chat.localOnly
+              'ID ${person.id}  ·  ${readOnly
+                  ? '私聊只读'
+                  : chat.localOnly
                   ? '连接已断开'
                   : online
                   ? '在线'
@@ -137,32 +172,49 @@ class _UserDetailsState extends State<UserDetails> {
             ),
             const SizedBox(height: 22),
             if (error != null) ErrorLine(error!),
-            if (direct != null)
+            if (direct != null && !readOnly)
               FilledButton.icon(
                 icon: const Icon(LucideIcons.messageCircle, size: 18),
-                onPressed: () {
-                  final navigator = Navigator.of(context);
-                  if (chat.active != direct && chat.repo.owns(direct)) {
-                    navigator.popUntil((route) => route.isFirst);
-                    chat.select(direct.room.id);
-                  } else {
-                    navigator.pop();
-                  }
-                },
+                onPressed: deleting
+                    ? null
+                    : () {
+                        final navigator = Navigator.of(context);
+                        if (chat.active != direct && chat.repo.owns(direct)) {
+                          navigator.popUntil((route) => route.isFirst);
+                          chat.select(direct.room.id);
+                        } else {
+                          navigator.pop();
+                        }
+                      },
                 label: Text(chat.active == direct ? '返回私聊' : '进入私聊'),
               )
             else if (person.id != chat.me.id)
               FilledButton.icon(
                 icon: const Icon(LucideIcons.userPlus, size: 18),
-                onPressed: busy || chat.localOnly || pending ? null : submit,
+                onPressed: busy || deleting || chat.localOnly || pending
+                    ? null
+                    : submit,
                 label: Text(
                   pending
                       ? '等待对方确认'
                       : busy
                       ? '正在申请…'
+                      : readOnly
+                      ? '重新申请私聊'
                       : '申请私聊',
                 ),
               ),
+            if (direct != null) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: context.ui.danger),
+                icon: const Icon(LucideIcons.trash2, size: 17),
+                onPressed: busy || deleting || chat.localOnly
+                    ? null
+                    : () => remove(direct),
+                label: Text(deleting ? '正在删除…' : '删除私聊'),
+              ),
+            ],
           ],
         ),
       );

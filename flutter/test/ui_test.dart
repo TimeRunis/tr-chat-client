@@ -7,6 +7,8 @@ import 'package:flutter/services.dart'
     show MethodCall, MethodChannel, SystemChannels;
 import 'package:tr_chat/application/performance.dart';
 import 'package:tr_chat/ui/bubble_menu.dart';
+import 'package:tr_chat/ui/bubble_press.dart';
+import 'package:tr_chat/ui/composer.dart';
 import 'package:tr_chat/features/chat/thumbnail.dart';
 import 'package:tr_chat/features/chat/attachment_view.dart';
 import 'package:tr_chat/application/windows_file_drop.dart';
@@ -65,6 +67,111 @@ Future<ChatController> workspace(WidgetTester tester, Size size) async {
 }
 
 void main() {
+  testWidgets(
+    'deleting a direct conversation requires confirmation and closes it',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('林夏'));
+      await tester.pumpAndSettle();
+      final room = chat.active!;
+      await tester.tap(find.byTooltip('用户详情'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除私聊'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('永久清空双方'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(chat.active, same(room));
+      await tester.tap(find.text('删除私聊'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认删除'));
+      await tester.pumpAndSettle();
+      expect(chat.active, isNull);
+      expect(chat.repo.rooms.containsKey(room.room.id), isFalse);
+      expect(find.text('用户详情'), findsNothing);
+      expect(find.text('林夏'), findsNothing);
+      expect(find.text('设计小组'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a read-only conversation keeps local text and offers a fresh invitation',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('林夏'));
+      await tester.pumpAndSettle();
+      final t = chat.active!;
+      final text = t.messages.last.text;
+      final row = (chat.repo.api as PreviewApi).rows[1];
+      row.addAll(t.room.asReadOnly().header);
+      row.remove('lastMessage');
+      chat.live.onEvent('conversation.changed', {
+        'active': true,
+        'readOnly': true,
+        'conversationId': t.room.id,
+        'membershipId': t.room.membership,
+      });
+      await tester.pumpAndSettle();
+      expect(find.byType(Composer), findsNothing);
+      expect(find.text(text), findsOneWidget);
+      expect(find.text('私聊已结束，仅可查看本机记录'), findsOneWidget);
+      await tester.longPress(find.text(text));
+      await tester.pumpAndSettle();
+      expect(find.text('复制'), findsOneWidget);
+      expect(find.text('撤回'), findsNothing);
+      await tester.tapAt(const Offset(330, 240));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重新申请'));
+      await tester.pumpAndSettle();
+      expect(find.text('删除私聊'), findsOneWidget);
+      await tester.tap(find.text('重新申请私聊'));
+      await tester.pumpAndSettle();
+      expect(chat.sentInvitations.values, contains('2'));
+      expect(t.room.readOnly, isTrue);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'holding a bubble scales only its contents and preserves selection',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      final target = find.text(chat.active!.messages.last.text);
+      final press = find.ancestor(
+        of: target,
+        matching: find.byType(BubblePress),
+      );
+      final scale = find.descendant(
+        of: press,
+        matching: find.byType(AnimatedScale),
+      );
+      final bounds = tester.getRect(press);
+      double value() => tester.widget<AnimatedScale>(scale).scale;
+      final hold = await tester.startGesture(tester.getCenter(target));
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(value(), 1);
+      await tester.pump(const Duration(milliseconds: 110));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(value(), .95);
+      expect(tester.getRect(press), bounds);
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(value(), 1);
+      expect(find.byType(BubbleMenu), findsOneWidget);
+      await tester.tapAt(const Offset(350, 140));
+      await tester.pumpAndSettle();
+      await chat.performance.save(animations: false);
+      await tester.pumpAndSettle();
+      final held = await tester.startGesture(tester.getCenter(target));
+      await tester.pump(const Duration(milliseconds: 360));
+      expect(value(), 1);
+      await held.cancel();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWidgets(
     'cross-tab navigation passes each page and finger drags drive the same lens',
     (tester) async {

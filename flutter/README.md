@@ -1,134 +1,79 @@
-# TR Chat · Flutter
+# TR Chat · Flutter 开发指南
 
-[项目说明与 FVM 配置](../README.md)
+先按[快速开始](../README.md#快速开始)准备环境。以下命令均在 `flutter/` 目录执行，应用入口为 [lib/main.dart](lib/main.dart)。
 
-## 开发
+## 服务配置
 
-在本目录运行。首次在新环境打开时先执行 `fvm use 3.50.2`。
+| 编译参数 | 用途 | 默认值 |
+| --- | --- | --- |
+| `TR_CHAT_URL` | 服务根地址，可包含反向代理路径前缀 | Android 为 `http://10.0.2.2:8080`，其他平台为 `http://127.0.0.1:8080` |
+| `TR_CHAT_DEVICE_TYPE` | Android 和 iOS 登录类别，支持 `mobile`、`tablet` | 移动端为 `mobile`，Windows 固定为 `desktop` |
 
-```powershell
-fvm flutter pub get
-fvm flutter devices
-fvm flutter run -d emulator-5554
-fvm flutter run -d windows
-```
+通过 `--dart-define=TR_CHAT_URL=服务根地址` 为 `flutter run` 或 `flutter build` 指定设备可访问的 URL。客户端自动追加 `/api/v1` 和 `/ws/v1`，反向代理须支持 WebSocket 升级。生产环境使用 HTTPS 和 WSS，保持证书校验开启。
 
-正常入口为 `lib/main.dart`。登录页右上角齿轮打开独立的服务器设置页，分别填写协议、地址和端口，反向代理路径可以保留在地址末尾。可选配置 HTTP 代理。HTTPS 默认校验证书，如需连接使用自签名证书的可信内网服务器，可在设置页主动开启“忽略 HTTPS 证书验证”。该选项会接受当前服务器的无效证书，可能遭受中间人攻击，仅用于确认可信的服务，默认关闭。影响范围限定为当前配置的 HTTPS 主机和端口。客户端会附加 `/api/v1` 和 `/ws/v1`。Android 模拟器默认访问 `http://10.0.2.2:8080`，Windows 和 iOS 默认为 `http://127.0.0.1:8080`。真机请配置能从设备访问的服务。Android 的明文 HTTP 仅在 debug 构建中开放，部署时应使用 HTTPS 和 WSS。
+## 代码结构
 
-可用编译参数设置默认服务，也可以用独立入口查看离线样例。
-
-```powershell
-fvm flutter run -d windows --dart-define=TR_CHAT_URL=https://chat.example.org
-fvm flutter run -d emulator-5554 -t tool/preview.dart
-fvm flutter run -d emulator-5554 -t tool/registration_preview.dart
-```
-
-## 设备登录与头像
-
-后端从 v7、v8 或 v9 升级到 v10 保留登录。从 v6 或更早版本升级需要重新登录一次。旧客户端缺少 `deviceType` 时会提示“参数不正确”，覆盖安装新版可保留本机数据。同一设备类别再次登录会使上一份凭据失效。Windows 使用 `desktop`，Android 和 iOS 默认为 `mobile`。平板发行版通过构建参数固定为 `tablet`，不会因窗口大小或横竖屏切换而改变。可在项目根目录用 VS Code 启动“TR Chat · 平板”。
-
-```powershell
-fvm flutter run -d emulator-5554 --dart-define=TR_CHAT_DEVICE_TYPE=tablet
-```
-
-“账号与外观 → 头像与昵称”可选择静态图片、保存或删除头像。个人和群头像都支持拖动定位、缩放和重置。Windows 可直接选取图片文件，或拖入头像区域。客户端按裁切范围生成512 × 512 像素的静态 WebP 后提交。昵称和头像各自提交，若头像上传失败，已保存的昵称仍生效。
-
-后端 v8 支持群头像。群主和管理员可在“群聊信息”中选择图片，预览并保存群头像，或确认删除。当前成员可点群头像查看大图。群头像使用群摘要顶层的 `avatarUrl`，私聊使用 `peer.avatarUrl`。头像更新通知和定期进度核对都会刷新头像，不需要新消息触发。
-
-头像通过同源鉴权接口读取，保留反向代理前缀。版本化头像按账号缓存，计入“图片”。更换或删除头像后界面切换为新头像、默认首字或群图标，旧版磁盘副本保留到手动清理。
-
-## 自主注册
-
-登录页和打开注册表单时都会查询 `GET /api/v1/registration`。保存服务器设置后会重新查询，旧地址的结果自动失效。设置页可先测试当前连接和注册方式。已有账号可以直接登录。若服务器暂时不可用，可在登录按钮下方点刷新图标重查注册方式。
-
-| 模式 | 界面 |
+| 目录 | 职责 |
 | --- | --- |
-| open | 填写账号、密码、可选显示名称 |
-| invite | 另外填写管理员提供的邀请码 |
-| closed | 隐藏注册入口，提示联系管理员 |
+| [lib/ui](lib/ui) | 通用组件、主题和动画 |
+| [lib/features](lib/features) | 业务页面与交互 |
+| [lib/application](lib/application) | 会话状态、消息收发和应用生命周期 |
+| [lib/domain](lib/domain) | 领域模型、权限与消息时间线 |
+| [lib/data](lib/data) | 网络协议、增量同步和本地存储 |
+| [test](test) | 单元测试、组件测试和接口测试 |
 
-点击“注册并登录”后，客户端向 `POST /api/v1/register` 提交注册表单，然后通过 `POST /api/v1/session` 单独登录。密码原样提交。若注册响应丢失，客户端先尝试一次登录确认结果，不自动重复注册。若服务繁忙且响应提供 `Retry-After`，提交按钮会倒计时。密码和邀请码不会写入本机聊天存储。
+## 同步与存储
 
-使用 `tool/registration_preview.dart` 可在离线环境检查邀请码表单和校验提示。该入口无法创建账号或登录。
+[会话仓库](lib/data/chat_repository.dart)按 `membershipId` 隔离消息。历史记录按 `seq` 补齐缺口，编辑和撤回按 `changeSeq` 同步。私聊删除后，对方的只读会话仅访问本机记录。重新建立私聊会获得新的成员身份。
 
-## 代码导航
+登录凭据和待发队列使用系统安全存储。消息与附件索引按服务器和账号分开，保存在应用私有目录的 SQLite 数据库中，数据库未额外加密。退出登录和成员身份失效均保留本地缓存，清理由用户主动发起。
 
-| 目录 | 内容 |
-| --- | --- |
-| [ui](lib/ui) | 颜色、主题、头像、通用按钮、空状态、对话框和消息输入控件 |
-| [features](lib/features) | 登录与注册表单、会话导航、邀请、消息、相册、群设置与缓存管理 |
-| [application](lib/application) | 注册方式与提交流程、设备会话、应用生命周期、状态通知、已读和发送重试 |
-| [domain](lib/domain) | 注册字段校验、领域模型、角色权限、时间线与序号 |
-| [data](lib/data) | HTTP、WebSocket、系统安全存储、增量同步、SQLite、附件缓存和待发队列 |
-| [test](test) | 领域与组件测试、离线数据 |
-
-## 聊天与附件
-
-- 后端 v9 支持按群 ID 主动加入。在“新建会话 → 加入群聊”查找并提交申请，开放群可直接加入。“我的入群申请”可查看结果与备注。群成员可在“群聊信息”中复制群 ID，群主和管理员可审批或开放直接加入。默认需要审批，开放后已有待审申请将取消。新成员能看到的历史范围由群设置决定。
-- 私聊对象与群成员头像右下角显示在线状态。连接建立和恢复时刷新私聊摘要与当前群成员，按用户 ID 合并 `presence.changed` 事件。在线状态仅保存在内存里，断线时显示灰点。
-- 会话摘要里的图片和视频只显示类型。底部可切换“全部、未读、群聊、私聊”。拖动导航或左右滑动列表时选中块跟随手势，点击远处的标签时滑过中间页。宽屏可以展开或收起会话列表。
-- 点击会话时卡片向上展开，卡片内直接显示聊天页。群聊信息和用户详情等弹窗从点击的按钮或头像展开，关闭时收回。
-- 点击气泡旁的头像、群成员头像或私聊右上角的详情按钮，可查看用户资料、申请私聊或进入已有私聊。私聊申请与入群邀请均需受邀人确认，已建立的私聊可直接打开。群主和管理员可修改群名、邀请和移除普通成员，群主还可任免管理员、设置新成员历史范围和解散群。长按头像插入提及，输入 `@` 或 `＠` 选择用户。客户端按昵称识别提及。如果有未读提及，会话卡片优先显示“[有人@我]”和对应的消息。聊天页右上方的提醒可直接关闭，也可点击逐条定位。提醒不改变已读规则，不产生额外推送。
-- 正文最多 16 KiB。发送前将文本、请求编号和待发附件引用保存在设备安全存储。暂时失败会自动重试两次，手动重试沿用编号。重启后校验登录和入群身份，再显示未确认的待发内容。草稿保存在内存中。
-- 输入文字时，附件入口切换为发送按钮，清空后恢复。Windows 可点回形针多选文件，核对接收人和原图选项后确认发送。也可从资源管理器拖入一个或多个文件到聊天区，确认悬浮提示里的接收会话后松手即可发送。按住 Shift 松开可保留原图。拖入文件夹、空文件或无法读取的文件时跳过该项并提示，其他文件照常发送。
-- 手机和平板点输入框右侧“＋”展开附件面板。“图片”进入混选相册，支持跨页选择、切换相册和受限访问。“文件”可用系统选择器直接选择文件，也可授权一个文件夹后浏览其中的文件。相册和应用内文件列表右侧有可拖动的滚动条。
-- 图片默认转为 WebP，等比例缩小至长边最多 2048 像素。质量先取 82，若比原文件大则尝试 72 并选择较小的 WebP。客户端检查 GIF、WebP 和 APNG 的帧信息，按实际上传内容填写 `isAnimated`。动画 PNG 保留原文件，超大动图提示使用原图。勾选“原图上传”保留原字节，视频与普通文件直接上传。应用为重试创建私有副本。
-- 上传使用后端 v11 分片协议。客户端按服务端返回的偏移量、分片大小和传输方式续传。代理模式经聊天服务器传输，直传模式使用临时存储地址，不携带聊天凭据。
-- 图片和视频上传时在彩色本地缩略图上叠加半透明灰色遮罩和圆形进度条，点 × 可取消排队或上传中的单个附件，取消后可重试或移除。消息确认后遮罩消失，视频显示播放键。发送者的缩略图与原件一起保存在本机。
-- 不超过 5 MB 的动图在聊天列表、群文件网格和列表中自动加载原图。超过 5 MB 的图片进入预览时先显示缩略图，点缩略图栏上方的“显示原图”可切换。后台缓存原件的规则保持不变。图片浏览支持缩放和切换。图片缩略图移至预览底部，右上角可打开会话图片网格。私聊或离线时展示本机缓存的图片。群文件中“全部”和“文件”固定为列表，“图片”和“视频”默认网格，可各自切换列表。
-- 点击视频时缩略图放大进入播放，单击显示控件，2 秒后自动隐藏，再点立即隐藏。优先播放缓存，未命中时在线播放并后台下载，首次播放可能产生两份传输。网络视频加载和缓冲时通过仅绑定本机回环地址的临时中转统计播放流网速，排除后台缓存流量。无法绑定时等待本地缓存完成再播放。
-
-## 消息通知与后台运行
-
-在“账号与外观 → 消息通知”选择应用内横幅、系统通知、静默通知或关闭提醒。默认应用内提醒并隐藏消息内容。开启系统或静默通知时申请设备授权，可独立设置私聊、群聊和后台接收。重复推送、自己发送的消息和前台已打开会话的消息不会重复提醒。通知按当前账号、会话和入群身份定位。
-
-- Android 默认开启“后台保持连接”，通过前台服务维持当前进程内的 WebSocket，通知栏显示静默提示。仅使用应用内横幅时也能保持连接。断线后会重试，回到前台会核对消息进度。退出登录、关闭后台接收或划掉任务会停止服务。省电策略、系统回收或强制停止均可能中断连接。
-- iOS 启用后台刷新后提交 BGAppRefreshTask 请求，最早 15 分钟后由系统安排。检查会话进度，仅查询有变化且存在未读的会话摘要，每个会话提醒最后一条符合条件的消息。实际执行时间由系统决定，设备锁定时也可能无法读取钥匙串。
-- Windows 勾选后台接收后在切换窗口或最小化时继续连接。关闭窗口退出程序。未打包为 MSIX 时，Windows 对单条已显示通知的撤回有限制。
-- 当前后端提供 WebSocket 推送，系统通知由客户端本地生成。若需要在进程被终止后可靠接收远程通知，需接入设备注册和 APNs 等服务端投递能力。
-
-## 窗口与配色
-
-Windows 使用 Flutter 自绘窗口标题栏，系统处理拖动、缩放与贴靠。“跟随系统”“浅色外观”“深色外观”按账号保存，离线重启同样恢复。打开“账号与外观 → 自定义外观”可分别设置浅色和深色配色。主题色用于按钮、输入焦点、菜单图标、会话选中状态、提醒和默认的本人气泡。双方气泡色及聊天背景可独立调整。支持预设色板和六位 RGB 值，按账号保存在本机。
-
-点击左上角头像栏，在“性能设置”中可分别控制自动播放动图、界面动画和玻璃效果。动画时长默认 500 毫秒，可在 100 至 1000 毫秒间调整。关闭界面动画后，页面直接切换，仍可跟手拖动。系统的减少动画设置优先。
-
-## 检查更新
-
-客户端启动时检查 [GitHub Releases](https://github.com/TimeRunis/tr-chat-client/releases)，检查成功后 12 小时内跳过自动检查。也可在账号菜单中手动检查。版本标签采用语义化版本号，如 `v0.2.0`，跳过草稿与预发布版本。
-
-Android 手机使用通用正式 APK，平板包文件名需包含 `tablet`。Windows 使用名称包含 `setup` 或 `installer` 的 EXE 或 MSI。客户端核对 GitHub 返回的文件大小和 SHA-256 后交由系统安装。iOS、仅有 ZIP 包或缺少可校验安装包时打开发布页。
-
-## 消息同步与缓存
-
-- 后端 v10 支持编辑和撤回。手机长按消息，桌面右键点击消息。选中文字后可拖动手柄调整范围、复制或全选，点击当前气泡以外的区域取消选择。可编辑自己的文本，或撤回自己的文本、图片、视频和文件，没有时间限制。群主可撤回管理员和普通成员的消息，管理员可撤回普通成员的消息。编辑时保留输入框草稿，保存后显示“已编辑”。其他设备已修改时，可核对后载入最新版本。离线时仅查看和复制。
-- [变更同步](lib/data/chat_repository.dart)按 `membershipId` 隔离。推送和操作响应按消息编号和 `changeSeq` 更新原消息，保留原发送时间和顺序。按 `latestChangeSeq` 独立补拉变更，每次最多 100 条，全部分页落盘后保存本轮目标序号。撤回后消息只保留占位，附件从群文件、离线文件索引和预览中移除。已缓存的文件字节和缩略图保留到用户主动清理，已另存的副本不受影响。
-
-- 已登录设备从安全存储恢复登录，在后台核对身份和会话权限。离线时可查看本机会话、历史记录和已缓存的附件，暂不发送消息或上报已读。前台每 10 秒尝试重连，也可点“重新连接”。收到 401、登录撤销或身份不匹配时退出登录。首次登录和退出后重新登录需要联网。
-- [消息缓存](lib/data/message_cache.dart)与[会话索引](lib/data/workspace_cache.dart)使用应用私有目录中的 SQLite，按服务器地址和用户 ID 分开，消息以会话、本次入群身份和序号为主键。数据库未额外加密。旧版已有的本地消息首次离线升级时可用会话编号查看，联网后恢复会话名和群成员。旧版只缓存过文件字节、没有对应消息的附件，需再次在线打开群文件以补齐索引。
-- [历史同步](lib/data/chat_repository.dart)首屏和上翻每次最多 30 条，向前补齐新消息时每次最多 100 条。对照可见起点、缓存和实时消息，用互斥的 `beforeSeq` 或 `afterSeq` 以及精确的 `limit` 请求缺失区间。命中整页时跳过消息历史接口。乱序推送先保留，补齐缺口再推进连续序号。
-- 同步消息和浏览群文件时后台缓存相关附件原件和缩略图。只缓存已接触的记录和附件。附件优先从本机读取，缩略图不可用时尝试从本地原件提取。
-- 退出登录、登录失效、切换账号和退群不删除消息及附件。退群或失去权限后隐藏原会话，重新加入按新的成员身份隔离。离线期间权限以最近一次成功同步为准。
-- “账号与外观 → 缓存管理”和登录页的“缓存管理”可选本机单个账号或全部账号，再勾选清理类别并确认。跨账号只显示账号标识、服务器与各类用量。清理保留会话目录、待发队列、相册原件和另存文件，已打开会话的内存记录仍可见，在线时可以重新缓存。iOS 构建需在 macOS 上配置签名并验证钥匙串。
-
-预览用的两张 JPEG 和一个 MP4 来自 [MDN interactive examples](https://github.com/mdn/interactive-examples/tree/main/live-examples/media) 的 `cc0-images` 和 `cc0-videos` 目录，见[来源许可](https://github.com/mdn/interactive-examples/blob/main/LICENSE)。Android 仅在调试入口 `tool/preview.dart` 打包这些素材，Windows 调试预览直接从项目目录读取。
+[附件上传](lib/data/chunk_upload.dart)按服务端返回的分片大小和偏移量续传。直传使用独立的 HTTP 客户端，聊天服务的凭据仅发送到聊天服务。
 
 ## 检查
 
-```powershell
+```sh
 fvm dart format --output=none --set-exit-if-changed lib test tool
-fvm flutter analyze
-fvm flutter test
-fvm flutter build apk --debug --target-platform android-x64
-fvm flutter build windows --debug
+fvm flutter analyze --no-pub lib test tool
+fvm flutter test --no-pub
 ```
 
-## 构建和签名
+## 构建与签名
 
-Android 发布构建使用 JDK 21 运行 Gradle，Java 和 Kotlin 编译目标保持 17。仅使用 JDK 17 运行时，当前 Android Lint 在分析文件选择插件时可能出现 `List.removeLast()` 错误。项目使用 Android SDK 36、NDK 28.2.13676358 和 Gradle 9.5.0。上述 APK 针对 x86_64 模拟器。手机调试直接选择 `fvm flutter devices` 列出的设备运行。启动图标使用 Lucide 的 Messages Square 图形。
+### Android
 
-Android 本地发布包通过 `android/key.properties` 读取 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。`storeFile` 相对于 `android/`，建议存放在 `android/signing/`。密钥和配置仅在本机保存，请单独备份。缺少配置时 release 构建不签名。调试包沿用 Android 调试证书。应用升级要求签名一致。
+使用 JDK 21 运行 Gradle，Java 和 Kotlin 的编译目标为 17。[Gradle 配置](android/app/build.gradle.kts)从 `android/key.properties` 读取 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。密钥路径相对于 `android/`，建议将密钥保存在 `android/signing/` 并单独备份。签名配置与密钥仅在本地保存。
 
-[iOS 工作流](../.github/workflows/ios.yml)仅接受手动触发，可选择 `mobile` 或 `tablet` 登录类型。它在 macOS 上执行检查与测试，构建无签名的 `Runner.app`，以 ZIP 归档保存 7 天。安装到真机或提交商店还需 Apple 签名和描述文件。
+```sh
+fvm flutter build apk --release
+fvm flutter build apk --release --dart-define=TR_CHAT_DEVICE_TYPE=tablet
+```
 
-项目使用 AGP 9.3.1 的内置 Kotlin。Flutter 3.50.2 扫描 Gradle 脚本时会误报两个插件中兼容旧版 AGP 的分支。[项目构建配置](android/settings.gradle.kts)参照 [photo_manager #1451](https://github.com/fluttercandies/flutter_photo_manager/pull/1451)，仅对 `photo_manager 3.12.0` 和 `flutter_file_dialog 3.3.6` 在 `android/.gradle/` 下生成本地副本，调整旧版分支调用插件的写法。升级依赖后会直接使用新版本的脚本。两项依赖均升级并确认警告消失后，可移除 `useBuiltInKotlinScript` 和对应调用。
+两条命令分别构建手机包和平板包，输出目录为 `build/app/outputs/flutter-apk/`。连续构建前先保存上一份 APK。缺少签名配置时生成未签名包，覆盖安装要求签名一致。
+
+### Windows
+
+需要 Visual Studio 的「使用 C++ 的桌面开发」工作负载。
+
+```sh
+fvm flutter build windows --release
+```
+
+分发 x64 版本时打包整个 `build/windows/x64/runner/Release/` 目录，包含可执行文件、动态库和 `data/`。
+
+### iOS
+
+[iOS 工作流](../.github/workflows/ios.yml)仅支持手动触发。在 macOS 上完成静态分析、测试和无签名构建，产物 `Runner-unsigned.zip` 保留 7 天。真机安装与商店发布需要 Apple 签名和描述文件。
+
+## 发布更新
+
+[更新服务](lib/data/app_update.dart)读取 GitHub Releases 的最新正式版本。标签使用与 [pubspec.yaml](pubspec.yaml) 对应的语义化版本号，可带 `v` 前缀。
+
+- Android 使用通用正式 APK，平板包文件名需包含 `tablet`。
+- Windows 安装包格式为 EXE 或 MSI，文件名需包含 `setup` 或 `installer`。
+
+客户端按 GitHub 提供的文件大小和 SHA-256 校验安装包。缺少可校验的安装包时，更新入口指向发布页。
+
+## 素材许可
+
+应用图标取自 [Lucide](https://lucide.dev/license)。媒体素材取自 MDN 的 [CC0 图片与视频](https://github.com/mdn/interactive-examples/tree/main/live-examples/media)，许可见 [MDN interactive examples](https://github.com/mdn/interactive-examples/blob/main/LICENSE)。

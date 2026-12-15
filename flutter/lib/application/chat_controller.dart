@@ -40,6 +40,7 @@ class ChatController extends ChangeNotifier {
   late final performance = PerformanceSettings(repo.outbox);
   bool get _connectedInBackground => foreground || alerts.canRun;
   bool get localOnly => _localOnly;
+  bool canSend(Timeline t) => !localOnly && repo.live(t);
   bool offline = false;
   Timer? _reconnect;
   static const disconnected = '无法连接到服务器';
@@ -104,7 +105,7 @@ class ChatController extends ChangeNotifier {
     if (_presence.isEmpty) return;
     final known = <String>{
       for (final room in repo.rooms.values) ...[
-        ?room.room.peer?.id,
+        if (!room.room.readOnly) ?room.room.peer?.id,
         for (final person in room.members) person.id,
       ],
     };
@@ -522,6 +523,42 @@ class ChatController extends ChangeNotifier {
   Future<void> leave(Timeline t) =>
       t.room.owner ? _edit(t, 'DELETE', '') : _edit(t, 'POST', '/leave');
 
+  Future<void> deleteDirect(Timeline t) => _action(() async {
+    if (!repo.owns(t) || t.room.group) throw const ChatError('私聊已失效', 403);
+    final room = t.room;
+    await repo.api.deleteDirect(room);
+    if (closed) return;
+    // The socket event can arrive before the response, even after a re-add.
+    if (repo.owns(t)) _forget(room.id, room.membership);
+    _schedule(full: true);
+  });
+
+  void _forget(String id, String membership) {
+    final t = repo.rooms[id];
+    if (t == null || t.room.membership != membership) return;
+    if (active == t) {
+      _read?.cancel();
+      _selected = null;
+    }
+    alerts.dismiss(t.room);
+    if (!t.room.group) {
+      sentInvitations.removeWhere((_, peer) => peer == t.room.peer?.id);
+      inbox = inbox.where((i) => i.roomId != id).toList();
+    }
+    repo.forget(id, membership).catchError(_storageError);
+    _forgetFormerMembers();
+    _notify();
+  }
+
+  void _readOnly(Timeline t) {
+    if (!repo.live(t) || t.room.group) return;
+    alerts.dismiss(t.room);
+    repo.makeReadOnly(t).catchError(_storageError);
+    if (active == t) repo.localHistory(t);
+    _forgetFormerMembers();
+    _notify();
+  }
+
   void _schedule({bool full = false}) {
     _full |= full;
     if (_debounce?.isActive == true || closed) return;
@@ -558,17 +595,23 @@ class ChatController extends ChangeNotifier {
       if (closed) return;
       for (final t in repo.rooms.values) {
         if (t != active) t.mentions.discardRead(t.room.read);
+        if (!t.room.group && !t.room.readOnly) {
+          sentInvitations.removeWhere((_, id) => id == t.room.peer?.id);
+        }
       }
+      _forgetFormerMembers();
       alerts.reconcile(
         foreground: foreground,
         visible: foreground ? active : null,
       );
       if (detailed || initial) {
         _snapshot(
-          repo.rooms.values.map((t) => t.room.peer).whereType<Person>(),
+          repo.rooms.values
+              .where((t) => !t.room.readOnly)
+              .map((t) => t.room.peer)
+              .whereType<Person>(),
           started,
         );
-        _forgetFormerMembers();
         groupsAwaitingReview.removeWhere(
           (id) => repo.rooms[id]?.room.canManage != true,
         );
@@ -594,7 +637,9 @@ class ChatController extends ChangeNotifier {
       if (t == null) {
         _selected = null;
       } else if (foreground) {
-        if (!t.initialized || t.showingLocal || t.synced < t.latest) {
+        if (t.room.readOnly
+            ? !t.showingLocal
+            : !t.initialized || t.showingLocal || t.synced < t.latest) {
           await load(t);
         }
         if (t.room.group && (detailed || t.members.isEmpty)) await roster(t);
@@ -679,7 +724,7 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> load(Timeline t, {bool older = false}) async {
-    if (localOnly) {
+    if (localOnly || t.room.readOnly) {
       repo.localHistory(t, older: older);
       _notify();
       return;
@@ -695,8 +740,9 @@ class ChatController extends ChangeNotifier {
     _notify();
     try {
       await repo.history(t, older: older && !t.showingLocal, onCached: _notify);
-      if (!localOnly && repo.owns(t)) t.resumeLive();
+      if (canSend(t)) t.resumeLive();
     } catch (e) {
+      if (!repo.live(t)) return;
       _handle(e);
       if (localOnly) {
         repo.localHistory(t, older: older);
@@ -756,10 +802,12 @@ class ChatController extends ChangeNotifier {
         _schedule(full: true);
       case 'conversation.changed':
         if (data['active'] == false) {
-          repo
-              .forget(data['conversationId'], data['membershipId'])
-              .catchError(_storageError);
-          _notify();
+          _forget(data['conversationId'], data['membershipId']);
+        } else if (data['readOnly'] == true) {
+          final t = repo.rooms[data['conversationId']];
+          if (t != null && t.room.membership == data['membershipId']) {
+            _readOnly(t);
+          }
         }
         _schedule(full: true);
       case 'message.edited':
@@ -774,7 +822,9 @@ class ChatController extends ChangeNotifier {
       case 'message.created':
         final m = Message.fromJson(data['message']);
         final t = repo.rooms[m.roomId];
-        if (t != null && t.room.membership == data['membershipId']) {
+        if (t != null &&
+            !t.room.readOnly &&
+            t.room.membership == data['membershipId']) {
           if (m.seq > t.room.latest && t.latestVersion(m).changeSeq == 0) {
             alerts.receive(
               t,
@@ -791,7 +841,7 @@ class ChatController extends ChangeNotifier {
         _schedule();
       case 'read.updated':
         final t = repo.rooms[data['conversationId']];
-        if (t != null && t.room.applyReceipt(data)) {
+        if (t != null && !t.room.readOnly && t.room.applyReceipt(data)) {
           if (t != active) t.mentions.discardRead(t.room.read);
           if (t.room.unread == 0) alerts.dismiss(t.room);
           repo.cache?.workspace.saveRoom(t.room);
@@ -813,6 +863,7 @@ class ChatController extends ChangeNotifier {
     _read?.cancel();
     if (!visible ||
         localOnly ||
+        t.room.readOnly ||
         t.showingLocal ||
         !foreground ||
         seq <= t.room.read ||
@@ -821,10 +872,12 @@ class ChatController extends ChangeNotifier {
       return;
     }
     _read = Timer(const Duration(milliseconds: 350), () async {
-      if (active != t || !foreground || closed || seq <= t.room.read) return;
+      if (active != t || !foreground || !canSend(t) || seq <= t.room.read) {
+        return;
+      }
       try {
         final receipt = await repo.api.markRead(t.room, seq);
-        if (repo.owns(t) && t.room.applyReceipt(receipt)) {
+        if (repo.live(t) && t.room.applyReceipt(receipt)) {
           repo.cache?.workspace.saveRoom(t.room);
           _notify();
         }
@@ -846,6 +899,7 @@ class ChatController extends ChangeNotifier {
   Future<void> recallMessage(Timeline t, Message m) => _changeMessage(t, m);
 
   Future<void> _changeMessage(Timeline t, Message m, {String? text}) async {
+    if (t.room.readOnly) throw const ChatError('当前私聊为只读', 403);
     if (!repo.owns(t) || m.roomId != t.room.id || m.seq < t.room.visibleFrom) {
       throw const ChatError('会话已失效', 403);
     }
@@ -876,7 +930,9 @@ class ChatController extends ChangeNotifier {
       _schedule();
     } on ChatError catch (e) {
       if (e.status == 409 || e.status == 404) _schedule();
+      if (e.code == 'CONVERSATION_READ_ONLY') _readOnly(t);
       final hint = switch (e.code) {
+        'CONVERSATION_READ_ONLY' => '当前私聊为只读',
         'MESSAGE_CHANGED' => '这条消息已在其他设备修改，请查看最新内容后再编辑',
         'MESSAGE_NOT_EDITABLE' => '这条消息已撤回或无法编辑',
         'MESSAGE_FORBIDDEN' => '没有权限操作这条消息',
@@ -887,7 +943,7 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> send(Timeline t, String text) async {
-    if (localOnly || !repo.owns(t) || text.trim().isEmpty) return;
+    if (!canSend(t) || text.trim().isEmpty) return;
     final item = Outgoing(
       t.room.id,
       t.room.membership,
@@ -904,7 +960,7 @@ class ChatController extends ChangeNotifier {
   Future<void> sendFile(Timeline t, PendingFile file) => sendFiles(t, [file]);
 
   Future<void> sendFiles(Timeline t, List<PendingFile> files) async {
-    if (!repo.owns(t) || localOnly) return;
+    if (!canSend(t)) return;
     final batch = [
       for (final file in files)
         Outgoing(
@@ -922,7 +978,7 @@ class ChatController extends ChangeNotifier {
       t.pending.add(item);
     }
     for (final item in batch) {
-      if (!repo.owns(t)) break;
+      if (!canSend(t)) break;
       if (item.state == Delivery.uploading) await deliver(t, item);
     }
   }
@@ -955,7 +1011,7 @@ class ChatController extends ChangeNotifier {
   Future<Uint8List> thumbnail(Timeline t, Attachment file, CancelToken token) =>
       _action(() async {
         if (!repo.owns(t)) throw const ChatError('会话已失效', 403);
-        if (localOnly && repo.cache == null) {
+        if ((localOnly || t.room.readOnly) && repo.cache == null) {
           throw const ChatError(disconnected);
         }
         final bytes =
@@ -973,6 +1029,7 @@ class ChatController extends ChangeNotifier {
     ValueChanged<double> progress,
   ) => _action(() async {
     if (!repo.owns(t)) throw const ChatError('会话已失效', 403);
+    if (t.room.readOnly) throw const ChatError('此文件未缓存到本机', 404);
     await repo.api.files.download(file, target, token, progress);
     if (!repo.owns(t)) throw const ChatError('会话已失效', 403);
   });
@@ -989,7 +1046,7 @@ class ChatController extends ChangeNotifier {
   Future<void> deliver(Timeline t, Outgoing item) async {
     if (localOnly) return;
     bool valid() =>
-        repo.owns(t) &&
+        repo.live(t) &&
         t.pending.contains(item) &&
         item.membership == t.room.membership;
     if (!valid() || (item.file != null && !uploads.start(item))) return;
@@ -1035,6 +1092,10 @@ class ChatController extends ChangeNotifier {
     } catch (e) {
       if (!valid()) return;
       _handle(e);
+      if (e is ChatError && e.code == 'CONVERSATION_READ_ONLY') {
+        _readOnly(t);
+        return;
+      }
       item.state = Delivery.failed;
       item.error = e is ChatError ? e.message : '无法保存待发消息';
     } finally {

@@ -24,7 +24,7 @@ class ChatAvatar extends StatefulWidget {
     this.size = 36,
   }) : name = room.title,
        group = room.group,
-       userId = room.group ? null : room.peer?.id,
+       userId = room.group || room.readOnly ? null : room.peer?.id,
        url = room.group ? room.avatarUrl : room.peer?.avatarUrl;
   final bool group;
   final ChatController chat;

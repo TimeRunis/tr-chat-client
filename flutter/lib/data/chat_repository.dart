@@ -28,6 +28,7 @@ class ChatRepository {
   bool closed = false;
   int _revision = 0;
   bool owns(Timeline t) => !closed && identical(rooms[t.room.id], t);
+  bool live(Timeline t) => owns(t) && !t.room.readOnly;
 
   final _matchers =
       Expando<({String name, List<Person> roster, MentionMatcher matcher})>();
@@ -64,7 +65,7 @@ class ChatRepository {
     for (final header in legacy ? storage.messages.legacyHeaders() : headers) {
       final room = Conversation.fromJson(header);
       final latest = storage.messages.page(room, limit: 1).firstOrNull;
-      if (latest != null) {
+      if (latest != null && !room.readOnly) {
         header['lastMessage'] = latest.toJson();
         if (latest.seq >= room.latest) {
           header['latestSeq'] = '${latest.seq}';
@@ -168,7 +169,15 @@ class ChatRepository {
     final previous = old?.room.last;
     final Timeline current;
     if (old != null && old.room.membership == room.membership) {
-      if (room.latest >= old.room.latest) old.replaceSummary(room);
+      // Only a new membership can make a deleted direct chat writable.
+      if (old.room.readOnly && !room.readOnly) return old;
+      if (room.readOnly && !old.room.readOnly) {
+        unawaited(cache?.stopTransfers(old.room));
+        if (old.initialized || old.loading) localHistory(old);
+      }
+      if (room.latest >= old.room.latest || room.readOnly) {
+        old.replaceSummary(room);
+      }
       current = old;
     } else {
       _evict(old);
@@ -199,6 +208,12 @@ class ChatRepository {
     put(room);
   }
 
+  Future<void> makeReadOnly(Timeline t) async {
+    if (!live(t) || t.room.group) return;
+    insert(t.room.asReadOnly());
+    await _prune();
+  }
+
   Future<void> forget(String id, String membership) async {
     if (rooms[id]?.room.membership != membership) return;
     _revision++;
@@ -209,7 +224,9 @@ class ChatRepository {
   Future<void> _prune() async {
     final count = outbox.items.length;
     outbox.items.removeWhere((_, item) {
-      final expired = rooms[item.roomId]?.room.membership != item.membership;
+      final room = rooms[item.roomId]?.room;
+      final expired =
+          room == null || room.readOnly || room.membership != item.membership;
       if (expired) outbox.releaseFile(item);
       return expired;
     });
@@ -236,6 +253,7 @@ class ChatRepository {
       final s = summaries[id] ?? rooms[id]?.room;
       if (s == null ||
           s.membership != row['membershipId'] ||
+          s.readOnly != (row['readOnly'] == true) ||
           s.latest != int.parse(row['latestSeq']) ||
           s.latestChange != int.parse(row['latestChangeSeq'] ?? '0') ||
           s.read != int.parse(row['readSeq']) ||
@@ -270,6 +288,7 @@ class ChatRepository {
       final t = rooms[row['conversationId']];
       final target = int.parse(row['latestChangeSeq'] ?? '0');
       if (t == null ||
+          t.room.readOnly ||
           t.room.membership != row['membershipId'] ||
           target == 0) {
         continue;
@@ -310,9 +329,9 @@ class ChatRepository {
     var cursor = store?.completed(room) ?? t.completedChanges;
     if (cursor >= target) return;
     var persisted = true;
-    while (owns(t)) {
+    while (live(t)) {
       final page = await api.changes(room.id, cursor);
-      if (!owns(t) || generation != store?.generation) return;
+      if (!live(t) || generation != store?.generation) return;
       for (final m in page.items) {
         if (m.roomId != room.id ||
             m.seq < room.visibleFrom ||
@@ -330,7 +349,7 @@ class ChatRepository {
       }
       cursor = next;
     }
-    if (owns(t) && persisted && (store?.complete(room, target) ?? true)) {
+    if (live(t) && persisted && (store?.complete(room, target) ?? true)) {
       t.completedChanges = target;
     }
   }
@@ -350,7 +369,7 @@ class ChatRepository {
   }
 
   bool applyChanges(Timeline t, Iterable<Message> changes) {
-    if (!owns(t)) return false;
+    if (!live(t)) return false;
     final items = changes
         .where(
           (m) =>
@@ -373,6 +392,7 @@ class ChatRepository {
     for (final item in outbox.items.values) {
       final t = rooms[item.roomId];
       if (t != null &&
+          !t.room.readOnly &&
           item.membership == t.room.membership &&
           !t.pending.contains(item)) {
         t.pending.add(item);
@@ -381,7 +401,7 @@ class ChatRepository {
   }
 
   bool accept(Timeline t, Message msg, {bool persist = true}) {
-    if (!owns(t) || msg.roomId != t.room.id || msg.seq < t.room.visibleFrom) {
+    if (!live(t) || msg.roomId != t.room.id || msg.seq < t.room.visibleFrom) {
       return false;
     }
     msg = persist ? _applyIncoming(t, msg) : t.applyVersion(msg);
@@ -492,7 +512,7 @@ class ChatRepository {
     final step = backwards ? -1 : 1;
     var cursor = backwards ? last : first;
     bool inside(int seq) => seq >= first && seq <= last;
-    while (inside(cursor) && owns(t)) {
+    while (inside(cursor) && live(t)) {
       if (scanAfter == null && !backwards && cursor <= t.synced) {
         cursor = t.synced + 1;
         continue;
@@ -518,7 +538,7 @@ class ChatRepository {
         after: backwards ? null : cursor - 1,
         limit: count,
       );
-      if (!owns(t)) return;
+      if (!live(t)) return;
       final start = backwards ? cursor - count + 1 : cursor;
       if (page.items.length != count ||
           page.items.indexed.any(
@@ -537,7 +557,10 @@ class ChatRepository {
     bool older = false,
     void Function()? onCached,
   }) async {
-    if (!owns(t)) return;
+    if (!live(t)) {
+      localHistory(t, older: older);
+      return;
+    }
     final floor = t.room.visibleFrom;
     if (!t.initialized && !older) {
       // Render an existing consecutive block before attempting to fill gaps.
@@ -552,7 +575,7 @@ class ChatRepository {
           block.add(cached[i]!);
         }
         await _merge(t, block, older: base > floor);
-        if (!owns(t)) return;
+        if (!live(t)) return;
         if (t.synced < end || base > start) onCached?.call();
         if (base > start) {
           try {
@@ -590,7 +613,7 @@ class ChatRepository {
       }
       if (older) return;
     }
-    while (owns(t) && t.synced < t.latest) {
+    while (live(t) && t.synced < t.latest) {
       await _range(
         t,
         t.synced + 1,

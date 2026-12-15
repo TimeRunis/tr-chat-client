@@ -98,8 +98,13 @@ class AttachmentViewState extends State<AttachmentView> {
       if (!mounted || expired) return;
     }
     if (!mounted || expired || !widget.chat.repo.owns(widget.timeline)) return;
-    if (cached == null && widget.chat.localOnly) {
-      setState(() => error = AttachmentCache.uncached.message);
+    if (cached == null &&
+        (widget.chat.localOnly || widget.timeline.room.readOnly)) {
+      setState(
+        () => error = widget.timeline.room.readOnly
+            ? AttachmentCache.unavailable.message
+            : AttachmentCache.uncached.message,
+      );
       return;
     }
     if (cached == null) unawaited(cache?.warm(room, file));

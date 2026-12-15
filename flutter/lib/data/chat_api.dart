@@ -201,6 +201,21 @@ class ChatApi {
       Person.fromJson(await _request('GET', '/session'));
   Future<Person> deleteAvatar() async =>
       Person.fromJson(await _request('DELETE', '/users/me/avatar'));
+
+  Future<void> deleteDirect(Conversation room) async {
+    if (room.group) throw const ChatError('只能删除私聊', 400);
+    final result = await _request(
+      'DELETE',
+      '/conversations/${room.id}/direct',
+      params: {'membershipId': room.membership},
+    );
+    if (result['conversationId'] != room.id ||
+        result['membershipId'] != room.membership ||
+        result['active'] != false) {
+      throw const ChatError('删除结果与当前私聊不符，请刷新会话', 409);
+    }
+  }
+
   Future<Conversation> deleteGroupAvatar(Conversation room) async =>
       Conversation.fromJson(
         await _request(

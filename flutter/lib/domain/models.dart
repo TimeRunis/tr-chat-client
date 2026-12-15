@@ -345,6 +345,7 @@ class Outgoing {
 }
 
 class Conversation extends ConversationResult {
+  final bool readOnly;
   final bool openJoin;
   final Person? peer;
   final String? avatarUrl;
@@ -356,7 +357,8 @@ class Conversation extends ConversationResult {
   Message? last;
   int read, unread;
   Conversation.fromJson(Json j)
-    : openJoin = j['joinPolicy'] == 'open',
+    : readOnly = j['kind'] == 'direct' && j['readOnly'] == true,
+      openJoin = j['joinPolicy'] == 'open',
       id = j['conversationId'],
       peer = j['peer'] == null ? null : Person.fromJson(j['peer']),
       avatarUrl = j['kind'] == 'group' ? j['avatarUrl'] : null,
@@ -376,6 +378,18 @@ class Conversation extends ConversationResult {
       unread = int.parse(j['unreadCount']);
 
   bool get owner => role == 'owner';
+  // A deleted direct chat has no remote history. Its existing local rows are
+  // still accessible under this membership, never under a new one.
+  int get localFrom => readOnly ? 1 : visibleFrom;
+
+  Conversation asReadOnly() => Conversation.fromJson({
+    ...header,
+    'readOnly': true,
+    'visibleFromSeq': '${latest + 1}',
+    'readSeq': '$latest',
+    'unreadCount': '0',
+  });
+
   // Keep the message body exclusively in the separately clearable history.
   Json get header => {
     'peer': ?peer?.toJson(),
@@ -384,6 +398,7 @@ class Conversation extends ConversationResult {
     'membershipId': membership,
     'title': title,
     'kind': group ? 'group' : 'direct',
+    if (readOnly) 'readOnly': true,
     if (group) 'joinPolicy': openJoin ? 'open' : 'approval',
     'role': role,
     'historyPolicy': historyPolicy.toJson(),

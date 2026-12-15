@@ -485,7 +485,9 @@ class ConversationTile extends StatelessWidget {
     final ui = context.ui;
     final room = timeline.room;
     final mention = timeline.mentions.after(room.read);
-    final preview = mention != null
+    final preview = room.readOnly
+        ? '只读 · 仅保留本机记录'
+        : mention != null
         ? '[有人@我] ${mention.text}'
         : timeline.draft.isNotEmpty && (!selected || !wide)
         ? '[草稿] ${timeline.draft}'

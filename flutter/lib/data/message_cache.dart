@@ -67,7 +67,7 @@ class MessageCache extends CacheDatabase {
           ${onlyFiles ? "AND json_valid(payload) AND json_extract(payload,'\$.file') IS NOT NULL" : ""}
           ORDER BY seq DESC LIMIT ?
         ''',
-      [room.id, room.membership, room.visibleFrom, ?before, limit],
+      [room.id, room.membership, room.localFrom, ?before, limit],
     )) {
       try {
         final m = Message.fromJson(jsonDecode(row['payload']));
