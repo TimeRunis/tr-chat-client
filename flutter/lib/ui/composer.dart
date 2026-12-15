@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter/services.dart';
 
 import 'theme.dart';
+import 'motion.dart';
 import 'chat_colors.dart';
 
 class Composer extends StatefulWidget {
@@ -42,18 +43,28 @@ class _ComposerState extends State<Composer> {
   Widget build(BuildContext context) {
     final ui = context.ui;
     final windows = Theme.of(context).platform == TargetPlatform.windows;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: ui.canvas,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: ui.line),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: .065),
-            blurRadius: 14,
-            offset: const Offset(0, 3),
+    return ListenableBuilder(
+      listenable: _focus,
+      builder: (context, child) => AnimatedContainer(
+        duration: context.feedbackTime,
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: ui.canvas,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: _focus.hasFocus
+                ? context.accent.withValues(alpha: .72)
+                : ui.line,
           ),
-        ],
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: .065),
+              blurRadius: 14,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: child,
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(17, 7, 7, 7),
@@ -112,12 +123,13 @@ class _ComposerState extends State<Composer> {
                       ),
                       icon: AnimatedRotation(
                         turns: widget.expanded ? .125 : 0,
-                        duration: const Duration(milliseconds: 170),
+                        duration: context.feedbackTime,
+                        curve: Curves.easeOutCubic,
                         child: Icon(
                           windows
                               ? LucideIcons.paperclip
                               : LucideIcons.circlePlus,
-                          color: ui.ink,
+                          color: context.accent,
                           size: windows ? 22 : 25,
                         ),
                       ),
@@ -159,7 +171,7 @@ class AttachmentTray extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 30, color: context.ui.ink),
+              Icon(icon, size: 30, color: context.accent),
               const SizedBox(height: 10),
               Text(label, style: context.ui.caption.copyWith(fontSize: 13)),
             ],

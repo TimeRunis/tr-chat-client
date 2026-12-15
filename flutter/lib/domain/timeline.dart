@@ -1,11 +1,13 @@
 import 'dart:collection';
 
 import 'models.dart';
+import 'mentions.dart';
 
 /// A page is authoritative. An out-of-order push must not move the catch-up cursor.
 class Timeline {
   Timeline(this.room);
   Conversation room;
+  final mentions = MentionQueue();
   final _messages = SplayTreeMap<int, Message>();
   // Push and send acknowledgements may arrive ahead of a history request.
   // They are valid cache entries but cannot advance the continuous cursor yet.

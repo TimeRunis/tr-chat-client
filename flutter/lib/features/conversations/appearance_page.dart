@@ -37,9 +37,9 @@ class _AppearancePageState extends State<AppearancePage> {
     }
   }
 
-  Future<void> edit(ChatColor slot, Color current) async {
-    final value = await showDialog<Color>(
-      context: context,
+  Future<void> edit(BuildContext source, ChatColor slot, Color current) async {
+    final value = await showPanel<Color>(
+      context: source,
       builder: (_) => _Picker(slot.label, current),
     );
     if (value != null && mounted) {
@@ -137,34 +137,38 @@ class _AppearancePageState extends State<AppearancePage> {
                             child: Column(
                               children: [
                                 for (final role in ChatColor.values)
-                                  ListTile(
-                                    onTap: saving
-                                        ? null
-                                        : () => edit(
-                                            role,
-                                            sample.chatColor(role),
+                                  PanelAnchor(
+                                    builder: (source) => ListTile(
+                                      onTap: saving
+                                          ? null
+                                          : () => edit(
+                                              source,
+                                              role,
+                                              sample.chatColor(role),
+                                            ),
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            horizontal: 6,
                                           ),
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                    ),
-                                    leading: _Swatch(sample.chatColor(role)),
-                                    title: Text(
-                                      role.label,
-                                      style: const TextStyle(fontSize: 15),
-                                    ),
-                                    trailing: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          '#${_hex(sample.chatColor(role))}',
-                                          style: context.ui.caption,
-                                        ),
-                                        const SizedBox(width: 10),
-                                        const Icon(
-                                          LucideIcons.chevronRight,
-                                          size: 16,
-                                        ),
-                                      ],
+                                      leading: _Swatch(sample.chatColor(role)),
+                                      title: Text(
+                                        role.label,
+                                        style: const TextStyle(fontSize: 15),
+                                      ),
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            '#${_hex(sample.chatColor(role))}',
+                                            style: context.ui.caption,
+                                          ),
+                                          const SizedBox(width: 10),
+                                          const Icon(
+                                            LucideIcons.chevronRight,
+                                            size: 16,
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                               ],

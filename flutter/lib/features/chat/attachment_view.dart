@@ -30,11 +30,12 @@ class AttachmentView extends StatefulWidget {
     this.heroTag,
     this.messageId,
     this.downloadOnly = false,
+    this.previewOnly = false,
   });
   final ValueChanged<bool>? onZoom;
   final Object? heroTag;
   final String? messageId;
-  final bool downloadOnly;
+  final bool downloadOnly, previewOnly;
   final ChatController chat;
   final Timeline timeline;
   final Attachment file;
@@ -45,6 +46,7 @@ class AttachmentView extends StatefulWidget {
 class AttachmentViewState extends State<AttachmentView> {
   CancelToken? token;
   File? local;
+  Uint8List? preview;
   double progress = 0;
   String? error;
   bool saving = false, fullscreen = false, expired = false;
@@ -65,6 +67,15 @@ class AttachmentViewState extends State<AttachmentView> {
     if (streaming) {
       play();
     } else {
+      fetch();
+    }
+  }
+
+  @override
+  void didUpdateWidget(AttachmentView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!expired && oldWidget.previewOnly && !widget.previewOnly) {
+      token?.cancel();
       fetch();
     }
   }
@@ -111,11 +122,20 @@ class AttachmentViewState extends State<AttachmentView> {
         stream = relay;
         source = (uri: relay.uri, headers: const <String, String>{});
       } on SocketException {
-        if (proxy != null) {
-          if (mounted && !expired) setState(() => error = '无法启动视频代理，请重试');
+        // The native player cannot enforce the app's redirect rules. If the
+        // loopback relay is unavailable, let the cache finish the transfer.
+        try {
+          if (cache == null) throw const ChatError('无法启动视频播放，请重试');
+          final original = await widget.chat.original(
+            widget.timeline,
+            file,
+            (_) {},
+          );
+          source = (uri: original.uri, headers: const <String, String>{});
+        } on Exception {
+          if (mounted && !expired) setState(() => error = '无法加载视频，请重试');
           return;
         }
-        // Direct playback still works when loopback is unavailable.
       }
     }
     if (!mounted || expired) return;
@@ -172,6 +192,13 @@ class AttachmentViewState extends State<AttachmentView> {
         }
       }
 
+      if (widget.previewOnly) {
+        final bytes =
+            widget.chat.repo.sentPreview(file) ??
+            await widget.chat.thumbnail(widget.timeline, file, cancel);
+        if (mounted && !cancel.isCancelled) setState(() => preview = bytes);
+        return;
+      }
       if (persistent) {
         target = await widget.chat.original(widget.timeline, file, update);
       } else {
@@ -199,7 +226,7 @@ class AttachmentViewState extends State<AttachmentView> {
 
   Future<void> save() async {
     if (saving || expired) return;
-    if (streaming) {
+    if (streaming || widget.previewOnly) {
       setState(() => saving = true);
       await Navigator.push(
         context,
@@ -289,7 +316,7 @@ class AttachmentViewState extends State<AttachmentView> {
         action: TextButton(onPressed: fetch, child: const Text('重新下载')),
       );
     }
-    if (local == null) {
+    if (local == null && preview == null) {
       if (widget.onZoom != null) return const MediaLoading();
       return EmptyView(
         '正在下载 · ${(progress * 100).toInt()}%',
@@ -309,16 +336,27 @@ class AttachmentViewState extends State<AttachmentView> {
       );
     }
     if (file.image && widget.onZoom != null) {
-      return ZoomImage(
+      final viewer = ZoomImage(
         onZoom: widget.onZoom!,
-        child: Image.file(
-          local!,
+        child: Image(
+          image: local != null ? FileImage(local!) : MemoryImage(preview!),
+          gaplessPlayback: true,
           fit: BoxFit.contain,
           frameBuilder: (_, child, frame, _) =>
               frame == null ? const MediaLoading() : child,
           errorBuilder: (_, _, _) => fallback('无法预览此图片'),
         ),
       );
+      if (!widget.previewOnly && local == null) {
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            viewer,
+            const IgnorePointer(child: MediaLoading()),
+          ],
+        );
+      }
+      return viewer;
     }
     return fallback('文件已下载');
   }
@@ -361,6 +399,7 @@ class AttachmentViewState extends State<AttachmentView> {
               if (playing && widget.heroTag != null)
                 IgnorePointer(
                   child: Hero(
+                    curve: Curves.easeOutCubic,
                     tag: widget.heroTag!,
                     child: const SizedBox.expand(),
                   ),

@@ -14,6 +14,7 @@ import '../domain/timeline.dart';
 import 'uploads.dart';
 import 'message_alerts.dart';
 import 'appearance.dart';
+import 'performance.dart';
 
 class ChatController extends ChangeNotifier {
   ChatController(
@@ -36,6 +37,7 @@ class ChatController extends ChangeNotifier {
   bool _localOnly;
   late final MessageAlerts alerts;
   late final appearance = Appearance(repo.outbox);
+  late final performance = PerformanceSettings(repo.outbox);
   bool get _connectedInBackground => foreground || alerts.canRun;
   bool get localOnly => _localOnly;
   bool offline = false;
@@ -284,6 +286,7 @@ class ChatController extends ChangeNotifier {
   void dispose() {
     stop();
     appearance.dispose();
+    performance.dispose();
     repo.api.close();
     super.dispose();
   }
@@ -553,6 +556,9 @@ class ChatController extends ChangeNotifier {
       final initial = !repo.loaded;
       await repo.refresh(full: detailed);
       if (closed) return;
+      for (final t in repo.rooms.values) {
+        if (t != active) t.mentions.discardRead(t.room.read);
+      }
       alerts.reconcile(
         foreground: foreground,
         visible: foreground ? active : null,
@@ -582,6 +588,7 @@ class ChatController extends ChangeNotifier {
         }
       }
       if (reloadInbox) unawaited(refreshInbox());
+      unawaited(_scanMentions());
       error = null;
       final t = active;
       if (t == null) {
@@ -614,8 +621,37 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  bool _scanning = false;
+  Future<void> _scanMentions() async {
+    if (_scanning) return;
+    _scanning = true;
+    try {
+      for (final t in [
+        ?active,
+        ...repo.rooms.values.where((t) => t != active),
+      ]) {
+        if (closed || localOnly) break;
+        if (t.room.unread == 0 || t.mentions.scannedThrough >= t.room.latest) {
+          continue;
+        }
+        try {
+          await repo.scanMentions(t);
+        } on Exception {
+          // A failed history page can be retried on the next sync.
+        }
+        if (repo.owns(t)) _notify();
+      }
+    } finally {
+      _scanning = false;
+    }
+  }
+
   void select(String? id) {
     _read?.cancel();
+    final previous = active;
+    if (id != _selected && previous != null) {
+      previous.mentions.discardRead(previous.room.read);
+    }
     _selected = id;
     final t = active;
     _notify();
@@ -756,6 +792,7 @@ class ChatController extends ChangeNotifier {
       case 'read.updated':
         final t = repo.rooms[data['conversationId']];
         if (t != null && t.room.applyReceipt(data)) {
+          if (t != active) t.mentions.discardRead(t.room.read);
           if (t.room.unread == 0) alerts.dismiss(t.room);
           repo.cache?.workspace.saveRoom(t.room);
           _notify();

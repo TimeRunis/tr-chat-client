@@ -554,7 +554,13 @@ class PreviewFiles implements FileApi {
         'png' => 'image/png',
         _ => 'application/octet-stream',
       };
-      metadata[id] = Attachment(id, picked.name, picked.size, type);
+      metadata[id] = Attachment(
+        id,
+        picked.name,
+        picked.size,
+        picked.mime ?? type,
+        isAnimated: picked.isAnimated,
+      );
       paths[id] = path;
     }
     return (state: 'ready', fileId: id, retryAfter: null);

@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'motion.dart';
+
 class ZoomImage extends StatefulWidget {
   const ZoomImage({super.key, required this.child, required this.onZoom});
   final Widget child;
@@ -11,10 +13,7 @@ class ZoomImage extends StatefulWidget {
 class _ZoomImageState extends State<ZoomImage>
     with SingleTickerProviderStateMixin {
   final matrix = TransformationController();
-  late final animation = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 200),
-  )..addListener(animate);
+  late final animation = AnimationController(vsync: this)..addListener(animate);
   Matrix4Tween? tween;
   Offset focal = Offset.zero;
   int pointers = 0;
@@ -46,6 +45,7 @@ class _ZoomImageState extends State<ZoomImage>
       target.scaleByDouble(2.5, 2.5, 1, 1);
     }
     tween = Matrix4Tween(begin: matrix.value, end: target);
+    animation.duration = context.feedbackTime;
     animation.forward(from: 0);
   }
 

@@ -66,18 +66,30 @@ class Invitation extends ConversationResult {
 class Attachment {
   final String id, name, mediaType;
   final int size;
-  const Attachment(this.id, this.name, this.size, this.mediaType);
+  final bool isAnimated;
+  static const autoImageLimit = 5 * 1024 * 1024;
+  bool get previewOnly => image && size > autoImageLimit;
+  bool get autoAnimate => image && isAnimated && !previewOnly;
+  const Attachment(
+    this.id,
+    this.name,
+    this.size,
+    this.mediaType, {
+    this.isAnimated = false,
+  });
   factory Attachment.fromJson(Json j) => Attachment(
     j['fileId'],
     j['name'],
     int.parse(j['size']),
     j['mediaType'] ?? 'application/octet-stream',
+    isAnimated: j['isAnimated'] == true,
   );
   Json toJson() => {
     'fileId': id,
     'name': name,
     'size': '$size',
     'mediaType': mediaType,
+    'isAnimated': isAnimated,
   };
   bool get image => mediaType.startsWith('image/');
   bool get video => mediaType.startsWith('video/');
@@ -240,6 +252,8 @@ class PendingFile {
   final String path, name;
   final int size;
   final FileCategory? mediaType;
+  final String? mime;
+  final bool isAnimated;
   // Never serialize pixels into the secure outbox. A restored upload can
   // extract the preview again from the immutable staging file.
   Uint8List? thumbnail;
@@ -254,6 +268,8 @@ class PendingFile {
     this.uploadId, {
     this.fileId,
     this.attempted = false,
+    this.mime,
+    this.isAnimated = false,
     this.mediaType,
   });
   factory PendingFile.fromJson(Json j) => PendingFile(
@@ -262,6 +278,8 @@ class PendingFile {
     j['size'],
     j['uploadId'],
     fileId: j['fileId'],
+    mime: j['mime'],
+    isAnimated: j['isAnimated'] == true,
     mediaType: switch (j['mediaType']) {
       'image' => FileCategory.image,
       'video' => FileCategory.video,
@@ -276,6 +294,8 @@ class PendingFile {
     'uploadId': uploadId,
     'fileId': fileId,
     'mediaType': ?mediaType?.name,
+    'mime': ?mime,
+    'isAnimated': isAnimated,
   };
 }
 

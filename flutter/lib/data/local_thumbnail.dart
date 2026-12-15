@@ -16,6 +16,13 @@ Future<Uint8List?> localThumbnail(File file, {required bool video}) async {
     );
   }
   final buffer = await ui.ImmutableBuffer.fromFilePath(file.path);
+  return _frame(buffer);
+}
+
+Future<Uint8List> firstFrame(Uint8List bytes) async =>
+    await _frame(await ui.ImmutableBuffer.fromUint8List(bytes)) ?? bytes;
+
+Future<Uint8List?> _frame(ui.ImmutableBuffer buffer) async {
   final codec = await ui.instantiateImageCodecWithSize(
     buffer,
     getTargetSize: (w, h) {

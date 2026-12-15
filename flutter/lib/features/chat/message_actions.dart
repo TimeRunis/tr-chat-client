@@ -7,6 +7,8 @@ import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
 import '../../ui/controls.dart';
+import '../../ui/bubble_menu.dart';
+import '../../ui/motion.dart';
 import '../../ui/theme.dart';
 
 enum _Action {
@@ -33,25 +35,29 @@ class MessageActions {
     ],
   ];
 
-  // Retain native selection, range copy and selection handles in text bubbles.
+  // Keep EditableText's selection handles, including in rich mention spans.
   Widget toolbar(BuildContext context, EditableTextState state) {
-    final owner = state.context;
-    return AdaptiveTextSelectionToolbar.buttonItems(
-      anchors: state.contextMenuAnchors,
-      buttonItems: [
-        ...state.contextMenuButtonItems,
+    final range = state.textEditingValue.selection;
+    final selected = range.isValid && !range.isCollapsed;
+    return BubbleMenu.selection(
+      state,
+      actions: [
         for (final action in _actions)
-          if (action != _Action.copy)
-            ContextMenuButtonItem(
-              label: action.label,
-              onPressed: () {
-                state.hideToolbar();
-                _run(owner, action);
-              },
-            ),
+          if (action != _Action.copy || !selected)
+            _item(action, () {
+              state.hideToolbar();
+              _run(state.context, action);
+            }),
       ],
     );
   }
+
+  BubbleOption _item(_Action action, VoidCallback onTap) => (
+    label: action.label,
+    icon: action.icon,
+    danger: action == _Action.recall,
+    onTap: onTap,
+  );
 
   Future<void> menu(BuildContext context, Offset position) async {
     final options = _actions;
@@ -59,36 +65,21 @@ class MessageActions {
     final overlay =
         Overlay.of(context, rootOverlay: true).context.findRenderObject()!
             as RenderBox;
-    final action = await showMenu<_Action>(
+    final anchor = overlay.globalToLocal(position);
+    final action = await showGeneralDialog<_Action>(
       context: context,
-      useRootNavigator: true,
-      position: RelativeRect.fromRect(
-        overlay.globalToLocal(position) & Size.zero,
-        Offset.zero & overlay.size,
+      barrierDismissible: true,
+      barrierLabel: '关闭消息菜单',
+      barrierColor: Colors.transparent,
+      transitionDuration: context.feedbackTime,
+      pageBuilder: (ctx, _, _) => BubbleMenu(
+        [
+          for (final option in options)
+            _item(option, () => Navigator.pop(ctx, option)),
+        ],
+        above: anchor,
+        below: anchor,
       ),
-      items: [
-        for (final option in options)
-          PopupMenuItem(
-            value: option,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  option.icon,
-                  size: 17,
-                  color: option == _Action.recall ? context.ui.danger : null,
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  option.label,
-                  style: TextStyle(
-                    color: option == _Action.recall ? context.ui.danger : null,
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
     );
     if (context.mounted && action != null) await _run(context, action);
   }
@@ -102,6 +93,7 @@ class MessageActions {
       case _Action.edit:
         await showDialog<void>(
           context: context,
+          animationStyle: context.dialogMotion,
           barrierDismissible: false,
           builder: (_) => _EditMessage(chat, timeline, current),
         );

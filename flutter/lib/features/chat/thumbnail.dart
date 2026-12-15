@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/local_files.dart';
+import '../../data/local_thumbnail.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
 import '../../ui/theme.dart';
@@ -74,7 +77,8 @@ class Thumbnail extends StatefulWidget {
 }
 
 class _ThumbnailState extends State<Thumbnail> {
-  final token = CancelToken();
+  var token = CancelToken();
+  bool playing = false;
   ImageProvider? image;
   bool missing = false;
   bool localAttempt = false;
@@ -83,12 +87,32 @@ class _ThumbnailState extends State<Thumbnail> {
   void initState() {
     super.initState();
     widget.chat.addListener(_retryOnline);
-    final preview = widget.chat.repo.sentPreview(widget.file);
-    if (preview == null) {
-      load();
-    } else {
-      image = MemoryImage(preview);
-    }
+    widget.chat.performance.addListener(_settings);
+    _reset();
+  }
+
+  bool get autoplay =>
+      widget.messageId != null &&
+      widget.file.autoAnimate &&
+      widget.chat.performance.autoplay;
+
+  @override
+  void didUpdateWidget(Thumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.file.id != widget.file.id || autoplay != playing) _reset();
+  }
+
+  void _settings() {
+    if (playing != autoplay) setState(_reset);
+  }
+
+  void _reset() {
+    playing = autoplay;
+    token.cancel();
+    token = CancelToken();
+    image = null;
+    localVideo = null;
+    load();
   }
 
   void _retryOnline() {
@@ -103,29 +127,51 @@ class _ThumbnailState extends State<Thumbnail> {
   }
 
   Future<void> load() async {
-    localAttempt = widget.chat.localOnly;
+    final request = token;
+    final chat = widget.chat, file = widget.file, t = widget.timeline;
+    localAttempt = chat.localOnly;
     missing = false;
+    if (playing) {
+      try {
+        final ImageProvider original;
+        if (chat.repo.cache != null) {
+          original = FileImage(await chat.original(t, file, (_) {}));
+        } else {
+          final source = chat.repo.api.playback(file).uri;
+          if (!source.isScheme('file')) throw const FormatException();
+          original = FileImage(File.fromUri(source));
+        }
+        if (request.isCancelled || !mounted) return;
+        setState(
+          () =>
+              image = ResizeImage(original, width: 480, allowUpscaling: false),
+        );
+        return;
+      } on Exception {
+        if (request.isCancelled || !mounted) return;
+      }
+    }
     try {
-      final bytes = await widget.chat.thumbnail(
-        widget.timeline,
-        widget.file,
-        token,
-      );
-      if (mounted) setState(() => image = MemoryImage(bytes));
+      final bytes =
+          chat.repo.sentPreview(file) ?? await chat.thumbnail(t, file, request);
+      final data = file.isAnimated ? await firstFrame(bytes) : bytes;
+      if (!request.isCancelled && mounted) {
+        setState(() => image = MemoryImage(data));
+      }
     } on Exception {
-      if (!mounted || !widget.chat.repo.owns(widget.timeline)) return;
-      final cache = widget.chat.repo.cache;
-      if (cache != null) {
+      if (request.isCancelled || !mounted || !chat.repo.owns(t)) return;
+      if (chat.repo.cache != null) {
         try {
-          final source = await widget.chat.original(
-            widget.timeline,
-            widget.file,
-            (_) {},
-          );
-          if (!mounted) return;
-          if (widget.file.video) {
+          final source = await chat.original(t, file, (_) {});
+          final still = file.isAnimated
+              ? await localThumbnail(source, video: false)
+              : null;
+          if (request.isCancelled || !mounted) return;
+          if (file.video) {
             localVideo = source.uri;
-          } else {
+          } else if (still != null) {
+            image = MemoryImage(still);
+          } else if (!file.isAnimated) {
             image = ResizeImage(
               FileImage(source),
               width: 480,
@@ -133,10 +179,10 @@ class _ThumbnailState extends State<Thumbnail> {
             );
           }
         } on Exception {
-          if (!mounted) return;
+          if (request.isCancelled || !mounted) return;
         }
-      } else if (widget.file.video) {
-        final uri = widget.chat.repo.api.playback(widget.file).uri;
+      } else if (file.video) {
+        final uri = chat.repo.api.playback(file).uri;
         if (uri.isScheme('file')) localVideo = uri;
       }
       setState(() => missing = true);
@@ -147,6 +193,7 @@ class _ThumbnailState extends State<Thumbnail> {
   @override
   void dispose() {
     widget.chat.removeListener(_retryOnline);
+    widget.chat.performance.removeListener(_settings);
     token.cancel();
     image?.evict();
     super.dispose();
@@ -159,7 +206,32 @@ class _ThumbnailState extends State<Thumbnail> {
       size: 24,
       color: context.ui.muted,
     );
-    final child = _content(context, icon);
+    final content = _content(context, icon);
+    final child = !widget.file.isAnimated || widget.messageId == null
+        ? content
+        : Stack(
+            fit: widget.compact ? StackFit.expand : StackFit.loose,
+            children: [
+              content,
+              Positioned(
+                right: 5,
+                bottom: 5,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                    child: Text(
+                      '动图',
+                      style: TextStyle(fontSize: 10, color: Colors.white),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
     if (widget.messageId == null) return child;
     return FlyingThumbnail(
       tag: (widget.timeline, widget.messageId, widget.compact),

@@ -1,6 +1,10 @@
 package cn.timerunis.tr_chat
 
 import android.net.Uri
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import io.flutter.embedding.android.FlutterActivity
@@ -13,6 +17,31 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "tr_chat/updates").setMethodCallHandler { call, result ->
+            if (call.method != "install") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            try {
+                val file = File(call.arguments as String).canonicalFile
+                require(file.name == "setup.apk" && file.isFile)
+                require(file.parentFile?.parentFile == File(cacheDir, "tr-updates").canonicalFile)
+                require(packageManager.getPackageArchiveInfo(file.path, 0)?.packageName == packageName)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                    result.success(false)
+                } else {
+                    val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
+                    startActivity(Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    })
+                    result.success(true)
+                }
+            } catch (_: Exception) {
+                result.error("update", "Cannot open update installer", null)
+            }
+        }
         MethodChannel(
             messenger, "tr_chat/documents", StandardMethodCodec.INSTANCE,
             messenger.makeBackgroundTaskQueue()

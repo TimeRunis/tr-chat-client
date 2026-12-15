@@ -29,9 +29,9 @@ class _GroupAvatarState extends State<GroupAvatar> {
   bool busy = false;
   String? error;
 
-  void view() {
-    showDialog<void>(
-      context: context,
+  void view(BuildContext source) {
+    showPanel<void>(
+      context: source,
       builder: (_) => ListenableBuilder(
         listenable: chat,
         builder: (context, _) {
@@ -79,7 +79,7 @@ class _GroupAvatarState extends State<GroupAvatar> {
         );
         if (selected == null || !mounted || !canEdit) return;
         setState(() => busy = false);
-        final ok = await showDialog<bool>(
+        final ok = await showPanel<bool>(
           context: context,
           builder: (ctx) => PanelDialog(
             '预览群头像',
@@ -139,14 +139,16 @@ class _GroupAvatarState extends State<GroupAvatar> {
               child: Semantics(
                 label: '群头像',
                 button: hasPhoto || canEdit,
-                child: InkWell(
-                  onTap: hasPhoto
-                      ? view
-                      : canEdit && !busy
-                      ? edit
-                      : null,
-                  borderRadius: BorderRadius.circular(22),
-                  child: ChatAvatar.conversation(chat, room, size: 64),
+                child: PanelAnchor(
+                  builder: (source) => InkWell(
+                    onTap: hasPhoto
+                        ? () => view(source)
+                        : canEdit && !busy
+                        ? edit
+                        : null,
+                    borderRadius: BorderRadius.circular(22),
+                    child: ChatAvatar.conversation(chat, room, size: 64),
+                  ),
                 ),
               ),
             ),

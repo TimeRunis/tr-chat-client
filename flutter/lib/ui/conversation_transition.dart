@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
+import 'motion.dart';
 
-const _duration = Duration(milliseconds: 500);
 const _move = Interval(0, .66, curve: Curves.easeOutCubic);
 
 class ConversationPage extends Page<void> {
@@ -16,22 +16,70 @@ class ConversationPage extends Page<void> {
 
   @override
   Route<void> createRoute(BuildContext context) {
-    final animate = origin != null && !MediaQuery.disableAnimationsOf(context);
+    final duration = origin == null ? Duration.zero : context.motion;
+    var opened = false;
     return PageRouteBuilder<void>(
       settings: this,
-      transitionDuration: animate ? _duration : Duration.zero,
-      reverseTransitionDuration: animate
-          ? const Duration(milliseconds: 300)
-          : Duration.zero,
+      transitionDuration: duration,
+      reverseTransitionDuration: duration * .6,
       pageBuilder: (context, _, _) =>
           (ModalRoute.settingsOf(context)! as ConversationPage).child,
-      transitionsBuilder: (context, animation, _, child) => ConversationReveal(
-        origin: (ModalRoute.settingsOf(context)! as ConversationPage).origin,
-        progress: animation.value,
-        child: child,
-      ),
+      transitionsBuilder: (context, animation, _, child) {
+        if (animation.isCompleted) opened = true;
+        return ConversationReveal(
+          origin: (ModalRoute.settingsOf(context)! as ConversationPage).origin,
+          progress: animation.value,
+          closing: opened && animation.status == AnimationStatus.reverse,
+          child: child,
+        );
+      },
     );
   }
+}
+
+/// Keep the list at full width while sliding it beyond the left edge.
+/// Only the occupied width changes, so search and scroll state stay intact.
+class SlidingSidebar extends StatelessWidget {
+  const SlidingSidebar({
+    super.key,
+    required this.open,
+    required this.width,
+    required this.child,
+  });
+  final bool open;
+  final double width;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(end: open ? 1.0 : 0.0),
+    duration: context.motion,
+    curve: Curves.easeOutCubic,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(width: width, child: child),
+        const VerticalDivider(width: 1),
+      ],
+    ),
+    builder: (context, t, content) => Visibility(
+      visible: t > 0,
+      maintainState: true,
+      child: ExcludeFocus(
+        excluding: !open,
+        child: IgnorePointer(
+          ignoring: !open,
+          child: ClipRect(
+            child: Align(
+              alignment: Alignment.centerRight,
+              widthFactor: t,
+              child: content,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// The desktop detail pane shares its route with the conversation list.
@@ -49,7 +97,7 @@ class SplitConversation extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
     tween: Tween(begin: origin == null ? 1 : 0, end: 1),
-    duration: _duration,
+    duration: context.motion,
     onEnd: onEnd,
     child: child,
     builder: (_, t, child) =>
@@ -64,10 +112,12 @@ class ConversationReveal extends StatelessWidget {
     super.key,
     required this.origin,
     required this.progress,
+    this.closing = false,
     required this.child,
   });
   final Rect? origin;
   final double progress;
+  final bool closing;
   final Widget child;
 
   @override
@@ -76,8 +126,10 @@ class ConversationReveal extends StatelessWidget {
       final size = constraints.biggest;
       final start = origin ?? Offset.zero & size;
       final t = origin == null ? 1.0 : progress;
-      final move = _move.transform(t);
-      final grow = Curves.decelerate.transform(t);
+      final move = closing
+          ? Curves.easeInCubic.transform(t)
+          : _move.transform(t);
+      final grow = closing ? move : Curves.decelerate.transform(t);
       final topLeft = start.topLeft * (1 - move);
       final width = start.width + (size.width - start.width) * move;
       final height = start.height + (size.height - start.height) * grow;

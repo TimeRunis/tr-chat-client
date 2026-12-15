@@ -1,19 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/theme.dart';
+import '../../ui/bubble_menu.dart';
+import '../../domain/mentions.dart';
 
-class Mentions {
-  final String me;
-  final RegExp pattern;
-  Mentions(this.me, Iterable<String> names)
-    : pattern = _pattern({me, ...names});
-  static RegExp _pattern(Set<String> names) {
-    final sorted = names.where((s) => s.isNotEmpty).toList()
-      ..sort((a, b) => b.length.compareTo(a.length));
-    return RegExp(
-      '[@＠](${sorted.map(RegExp.escape).join('|')})(?![a-zA-Z0-9_])',
-    );
-  }
+class Mentions extends MentionMatcher {
+  Mentions(super.me, super.names);
 
   Widget render(
     BuildContext context,
@@ -22,8 +14,7 @@ class Mentions {
     EditableTextContextMenuBuilder? toolbar,
   }) {
     Widget menu(BuildContext context, EditableTextState state) =>
-        toolbar?.call(context, state) ??
-        AdaptiveTextSelectionToolbar.editableText(editableTextState: state);
+        toolbar?.call(context, state) ?? BubbleMenu.selection(state);
     if (!text.contains(RegExp('[@＠]'))) {
       return SelectableText(text, style: style, contextMenuBuilder: menu);
     }
@@ -36,7 +27,13 @@ class Mentions {
       }
       final mine = m[1] == me;
       final lightText = (style.color ?? ui.ink).computeLuminance() > .5;
-      final color = lightText
+      final color = context.accent != ui.ink
+          ? Color.lerp(
+              context.accent,
+              lightText ? Colors.white : Colors.black,
+              .48,
+            )!
+          : lightText
           ? const Color(0xffc5e1ff)
           : const Color(0xff143875);
       spans.add(

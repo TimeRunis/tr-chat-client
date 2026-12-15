@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 
 import 'chat_api.dart';
+import 'media_info.dart';
 
 typedef _Frame = ({Uint8List data, int ms});
 typedef _Pixels = ({
@@ -56,6 +57,9 @@ Future<ui.Image> decodeAvatar(File file) async {
   ui.ImageDescriptor? descriptor;
   ui.Codec? codec;
   try {
+    if ((await inspectMedia(file, file.path)).animated) {
+      throw const ChatError('头像需要静态图片，请重新选择', 400);
+    }
     buffer = await ui.ImmutableBuffer.fromFilePath(file.path);
     descriptor = await ui.ImageDescriptor.encoded(buffer);
     final longest = math.max(descriptor.width, descriptor.height);
@@ -80,7 +84,7 @@ Future<ui.Image> decodeAvatar(File file) async {
 }
 
 Future<Uint8List> encodeAvatar(ui.Image image, ui.Rect region) async {
-  final side = region.width.round().clamp(1, 1024);
+  const side = 512;
   final recorder = ui.PictureRecorder();
   ui.Canvas(recorder).drawImageRect(
     image,
@@ -111,6 +115,23 @@ Future<Uint8List> encodeAvatar(ui.Image image, ui.Rect region) async {
 // Decode with the platform codecs for EXIF orientation and HEIC support.
 // Only move scaled pixels to the worker, never write to the source image.
 Future<Uint8List> compressedWebP(File source, {bool avatar = false}) async {
+  if (avatar) {
+    final image = await decodeAvatar(source);
+    try {
+      final side = math.min(image.width, image.height).toDouble();
+      return await encodeAvatar(
+        image,
+        ui.Rect.fromLTWH(
+          (image.width - side) / 2,
+          (image.height - side) / 2,
+          side,
+          side,
+        ),
+      );
+    } finally {
+      image.dispose();
+    }
+  }
   ui.ImmutableBuffer? buffer;
   ui.ImageDescriptor? descriptor;
   ui.Codec? codec;
@@ -118,16 +139,13 @@ Future<Uint8List> compressedWebP(File source, {bool avatar = false}) async {
     buffer = await ui.ImmutableBuffer.fromFilePath(source.path);
     descriptor = await ui.ImageDescriptor.encoded(buffer);
     final longest = math.max(descriptor.width, descriptor.height);
-    final scale = math.min(1, (avatar ? 1024 : 2048) / longest);
+    final scale = math.min(1, 2048 / longest);
     final width = math.max(1, (descriptor.width * scale).round());
     final height = math.max(1, (descriptor.height * scale).round());
     codec = await descriptor.instantiateCodec(
       targetWidth: width,
       targetHeight: height,
     );
-    if (avatar && codec.frameCount != 1) {
-      throw const ChatError('头像需要静态图片，请重新选择', 400);
-    }
     if (width * height * codec.frameCount > 16000000 ||
         codec.frameCount > 500) {
       throw const ChatError('动图较大，请勾选「原图上传」保留完整动画', 400);
@@ -157,7 +175,6 @@ Future<Uint8List> compressedWebP(File source, {bool avatar = false}) async {
   } on ChatError {
     rethrow;
   } catch (_) {
-    if (avatar) throw const ChatError('无法读取头像，请选择其他图片', 400);
     throw const ChatError('图片压缩失败，请检查格式或勾选「原图上传」', 400);
   } finally {
     codec?.dispose();

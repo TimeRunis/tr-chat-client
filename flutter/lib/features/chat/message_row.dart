@@ -31,7 +31,7 @@ class RecallNotice extends StatelessWidget {
       color: ink.withValues(alpha: .68),
     );
     return Padding(
-      padding: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.only(top: 6),
       child: Column(
         children: [
           if (showDay) ...[
@@ -91,7 +91,7 @@ class MessageRow extends StatelessWidget {
       _ => false,
     };
     return Padding(
-      padding: EdgeInsets.only(top: showName ? 20 : 6),
+      padding: EdgeInsets.only(top: showName ? 10 : 0),
       child: Column(
         children: [
           if (showDay)

@@ -7,6 +7,7 @@ import '../../domain/timeline.dart';
 import '../../ui/controls.dart';
 import '../../ui/theme.dart';
 import '../../ui/transitions.dart';
+import '../../ui/motion.dart';
 import 'attachment_view.dart';
 import 'thumbnail.dart';
 
@@ -41,15 +42,11 @@ void openAttachment(
   ];
   final index = photos.indexWhere((p) => p.messageId == messageId);
   if (file.image && index < 0) return;
-  final reduceMotion = MediaQuery.disableAnimationsOf(context);
+  final duration = context.motion;
   Navigator.of(context, rootNavigator: true).push(
     PageRouteBuilder<void>(
-      transitionDuration: reduceMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 320),
-      reverseTransitionDuration: reduceMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 240),
+      transitionDuration: duration,
+      reverseTransitionDuration: duration,
       transitionsBuilder: fadePage,
       pageBuilder: (_, _, _) => file.video
           ? AttachmentView(
@@ -98,6 +95,9 @@ class _ImageGalleryState extends State<ImageGallery> {
   late final strip = ScrollController(initialScrollOffset: index * 60.0);
   final keys = <String, GlobalKey<AttachmentViewState>>{};
   bool zoomed = false, hidden = false;
+  final originals = <String>{};
+  bool preview(GalleryPhoto photo) =>
+      photo.file.previewOnly && !originals.contains(photo.messageId);
   late int recallCount;
   @override
   void initState() {
@@ -143,8 +143,8 @@ class _ImageGalleryState extends State<ImageGallery> {
     }
     strip.animateTo(
       index * 60.0,
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
+      duration: context.feedbackTime,
+      curve: Curves.easeOutCubic,
     );
   }
 
@@ -192,6 +192,7 @@ class _ImageGalleryState extends State<ImageGallery> {
             child: HeroMode(
               enabled: i == index && !hidden,
               child: Hero(
+                curve: Curves.easeOutCubic,
                 tag: (widget.timeline, photos[i].messageId, widget.fromFiles),
                 placeholderBuilder: (_, size, child) => SizedBox.fromSize(
                   size: size,
@@ -249,6 +250,7 @@ class _ImageGalleryState extends State<ImageGallery> {
                         widget.timeline,
                         photos[i].file,
                         messageId: photos[i].messageId,
+                        previewOnly: preview(photos[i]),
                         key: keys.putIfAbsent(
                           photos[i].messageId,
                           () => GlobalKey<AttachmentViewState>(),
@@ -301,8 +303,29 @@ class _ImageGalleryState extends State<ImageGallery> {
                       ignoring: hidden,
                       child: AnimatedOpacity(
                         opacity: hidden ? 0 : 1,
-                        duration: const Duration(milliseconds: 160),
-                        child: thumbnails(),
+                        duration: context.feedbackTime,
+                        curve: Curves.easeOutCubic,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (preview(photos[index]))
+                              FilledButton.tonalIcon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.white.withValues(
+                                    alpha: .18,
+                                  ),
+                                  foregroundColor: Colors.white,
+                                  side: const BorderSide(color: Colors.white30),
+                                ),
+                                onPressed: () => setState(
+                                  () => originals.add(photos[index].messageId),
+                                ),
+                                icon: const Icon(LucideIcons.scan, size: 16),
+                                label: const Text('显示原图'),
+                              ),
+                            thumbnails(),
+                          ],
+                        ),
                       ),
                     ),
                   ),

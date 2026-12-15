@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../domain/models.dart';
+import '../domain/mentions.dart';
 import '../domain/timeline.dart';
 import 'chat_api.dart';
 import 'attachment_cache.dart';
@@ -28,6 +29,31 @@ class ChatRepository {
   int _revision = 0;
   bool owns(Timeline t) => !closed && identical(rooms[t.room.id], t);
 
+  final _matchers =
+      Expando<({String name, List<Person> roster, MentionMatcher matcher})>();
+
+  void _track(Timeline t, Message m, {int? read}) {
+    if (!t.mentions.contains(m) &&
+        (m.seq <= (read ?? t.room.read) ||
+            (!m.text.contains('@') && !m.text.contains('＠')))) {
+      return;
+    }
+    var cached = _matchers[t];
+    if (cached == null ||
+        cached.name != me.name ||
+        cached.roster != t.members) {
+      final names = t.room.group
+          ? t.members.map((p) => p.name)
+          : [t.room.title];
+      cached = _matchers[t] = (
+        name: me.name,
+        roster: t.members,
+        matcher: MentionMatcher(me.name, names),
+      );
+    }
+    t.mentions.track(t.room, me, cached.matcher, m, read: read);
+  }
+
   void restore() {
     final storage = cache;
     if (storage == null) return;
@@ -48,6 +74,9 @@ class ChatRepository {
       final timeline = Timeline(Conversation.fromJson(header));
       if (room.group) timeline.members = workspace.members(room);
       rooms[room.id] = timeline;
+      for (final m in storage.messages.unreadMentions(timeline.room)) {
+        _track(timeline, m);
+      }
       if (legacy) {
         workspace.saveRoom(timeline.room);
         int? before;
@@ -155,6 +184,7 @@ class ChatRepository {
             previous?.changeSeq != last.changeSeq)) {
       final visible = current.applyVersion(last);
       cache?.messages.put(current.room, [visible]);
+      _track(current, visible);
       if (visible.recalled) {
         cache?.workspace.hideRecalled(current.room, [visible]);
       }
@@ -333,6 +363,7 @@ class ChatRepository {
     final saved = cache?.messages.put(t.room, items) ?? true;
     final hidden = cache?.workspace.hideRecalled(t.room, items) ?? true;
     for (final m in items) {
+      _track(t, m);
       onChange?.call(t.room, m);
     }
     return saved && hidden;
@@ -359,6 +390,7 @@ class ChatRepository {
       if (msg.recalled) cache?.workspace.hideRecalled(t.room, [msg]);
       if (msg.file != null) _index(t, [msg]);
     }
+    _track(t, msg);
     final item = outbox.items[msg.clientId];
     final mine =
         msg.sender == me.id &&
@@ -405,6 +437,25 @@ class ChatRepository {
     if (changed) await outbox.save();
   }
 
+  // Summaries only carry the last message. Scan the unread interval for
+  // earlier mentions without advancing the live cursor or downloading media.
+  Future<void> scanMentions(Timeline t) async {
+    final room = t.room;
+    if (!owns(t) || room.unread == 0) return;
+    final read = room.read;
+    var start = max(room.visibleFrom, max(read, t.mentions.scannedThrough) + 1);
+    final generation = cache?.messages.generation;
+    while (start <= room.latest &&
+        owns(t) &&
+        generation == cache?.messages.generation) {
+      final end = min(start + 99, room.latest);
+      await _range(t, start, end, backwards: false, scanAfter: read);
+      if (generation != cache?.messages.generation) return;
+      t.mentions.scannedThrough = end;
+      start = end + 1;
+    }
+  }
+
   // A page can contain several holes, e.g. two pushes received out of order.
   // Walk from the visible edge and keep each request inside a single hole.
   Future<void> _range(
@@ -412,6 +463,7 @@ class ChatRepository {
     int first,
     int last, {
     required bool backwards,
+    int? scanAfter,
     void Function()? onCached,
   }) async {
     final room = t.room;
@@ -427,11 +479,21 @@ class ChatRepository {
       }
     }
     Message? at(int seq) => t.changedAt(seq) ?? t.buffered[seq] ?? known[seq];
+    Future<void> consume(List<Message> items, bool older) async {
+      if (scanAfter != null) {
+        for (final m in items) {
+          _track(t, t.latestVersion(m), read: scanAfter);
+        }
+      } else {
+        await _merge(t, items, older: backwards ? older : null);
+      }
+    }
+
     final step = backwards ? -1 : 1;
     var cursor = backwards ? last : first;
     bool inside(int seq) => seq >= first && seq <= last;
     while (inside(cursor) && owns(t)) {
-      if (!backwards && cursor <= t.synced) {
+      if (scanAfter == null && !backwards && cursor <= t.synced) {
         cursor = t.synced + 1;
         continue;
       }
@@ -441,11 +503,7 @@ class ChatRepository {
         cursor += step;
       }
       if (items.isNotEmpty) {
-        await _merge(
-          t,
-          items,
-          older: backwards ? cursor >= room.visibleFrom : null,
-        );
+        await consume(items, cursor >= room.visibleFrom);
         if (owns(t) && inside(cursor)) onCached?.call();
         continue;
       }
@@ -470,11 +528,7 @@ class ChatRepository {
       }
       if (generation == store?.generation) store?.put(room, page.items);
       cursor += count * step;
-      await _merge(
-        t,
-        page.items,
-        older: backwards ? cursor >= room.visibleFrom : null,
-      );
+      await consume(page.items, cursor >= room.visibleFrom);
     }
   }
 
@@ -551,6 +605,9 @@ class ChatRepository {
     final result = await api.members(t.room.id);
     if (owns(t)) {
       t.members = result;
+      for (final item in t.mentions.items) {
+        _track(t, item);
+      }
       cache?.workspace.saveMembers(t.room, result);
     }
   }

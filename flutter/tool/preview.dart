@@ -83,6 +83,9 @@ Future<void> addMedia(PreviewApi api) async {
       4,
     ),
   );
+  messages.add(
+    Message('sample-5', room, '2', 'sample-5', '我也看到了。', DateTime.now(), 5),
+  );
   api.messages[room] = messages;
   api.rows.add(
     summary(
@@ -90,6 +93,7 @@ Future<void> addMedia(PreviewApi api) async {
       title: '影像分享',
       membership: 'm8',
       latest: messages.length,
+      unread: 2,
       last: messages.last,
     ),
   );
@@ -116,7 +120,8 @@ void main() async {
     ValueListenableBuilder(
       valueListenable: mode,
       builder: (context, value, _) => MaterialApp(
-        builder: DesktopWindow.wrap,
+        builder: (context, child) =>
+            AccountTheme(chat, child: DesktopWindow.wrap(context, child)),
         debugShowCheckedModeBanner: false,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh', 'CN')],

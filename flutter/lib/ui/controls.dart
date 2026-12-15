@@ -2,6 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'theme.dart';
+import 'motion.dart';
+import 'panel_transition.dart';
+
+export 'panel_transition.dart' show PanelAnchor, showPanel;
 
 class BrandMark extends StatelessWidget {
   final double size;
@@ -78,7 +82,7 @@ class Avatar extends StatelessWidget {
       decoration: BoxDecoration(
         color: icon == null
             ? color.withValues(alpha: ui.dark ? 0.26 : .15)
-            : ui.selected,
+            : context.selectionTint,
         borderRadius: BorderRadius.circular(
           icon == null ? size / 2 : size * .34,
         ),
@@ -92,7 +96,7 @@ class Avatar extends StatelessWidget {
                 color: Color.lerp(color, ui.ink, ui.dark ? 0.55 : .25),
               ),
             )
-          : Icon(icon, size: size * .52, color: ui.ink),
+          : Icon(icon, size: size * .52, color: context.accent),
     );
   }
 }
@@ -115,7 +119,7 @@ class ToolButton extends StatelessWidget {
     onPressed: onTap,
     icon: Icon(icon, size: size),
     style: IconButton.styleFrom(
-      foregroundColor: context.ui.ink,
+      foregroundColor: context.accent,
       minimumSize: const Size.square(44),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ),
@@ -219,9 +223,9 @@ class Tabs extends StatelessWidget {
                 minimumSize: const Size(0, 36),
                 padding: EdgeInsets.zero,
                 foregroundColor: i == selected
-                    ? context.ui.ink
+                    ? context.accent
                     : context.ui.muted,
-                backgroundColor: i == selected ? context.ui.selected : null,
+                backgroundColor: i == selected ? context.selectionTint : null,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
                 ),
@@ -240,24 +244,29 @@ class PanelDialog extends StatelessWidget {
   final Widget body;
   @override
   Widget build(BuildContext context) => Dialog(
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    insetAnimationDuration: context.feedbackTime,
     insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 420),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(child: Text(title, style: context.ui.title)),
-                ToolButton(LucideIcons.x, '关闭', () => Navigator.pop(context)),
-              ],
-            ),
-            const SizedBox(height: 12),
-            body,
-          ],
+    child: PanelSurface(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: Text(title, style: context.ui.title)),
+                  ToolButton(LucideIcons.x, '关闭', () => Navigator.pop(context)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              body,
+            ],
+          ),
         ),
       ),
     ),
@@ -272,6 +281,7 @@ Future<bool> confirm(
 ) async =>
     await showDialog<bool>(
       context: context,
+      animationStyle: context.dialogMotion,
       builder: (ctx) => AlertDialog(
         title: Text(title, style: ctx.ui.title),
         content: Text(detail),

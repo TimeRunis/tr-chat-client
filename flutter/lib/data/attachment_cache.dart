@@ -324,6 +324,7 @@ class AttachmentCache {
           }
         }
         if (await partial.length() != file.size) {
+          await partial.delete();
           throw const ChatError('文件不完整，请重新下载');
         }
         _check(key);
@@ -334,7 +335,18 @@ class AttachmentCache {
       _check(key);
       return await partial.rename(target.path);
     } finally {
-      if (await partial.exists()) await partial.delete();
+      if (await partial.exists()) {
+        if (key.kind == CacheKind.thumbnail ||
+            source != null ||
+            await partial.length() == 0) {
+          await partial.delete();
+        } else {
+          await File(p.join(target.parent.path, 'info.json')).writeAsString(
+            jsonEncode({'mediaType': file.mediaType}),
+            flush: true,
+          );
+        }
+      }
     }
   }
 

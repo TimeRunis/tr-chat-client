@@ -94,4 +94,14 @@ class Palette {
 
 extension ColorsOf on BuildContext {
   Palette get ui => Palette(Theme.of(this).brightness == Brightness.dark);
+  Color get accent => Theme.of(this).colorScheme.primary;
+  Color get highlight => accent == ui.ink
+      ? (ui.dark ? const Color(0xff64b1ff) : const Color(0xff006cde))
+      : accent;
+  Color get selectionTint => accent == ui.ink
+      ? ui.selected
+      : Color.alphaBlend(
+          accent.withValues(alpha: ui.dark ? .21 : .12),
+          ui.canvas,
+        );
 }

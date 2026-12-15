@@ -102,6 +102,25 @@ class MessageCache extends CacheDatabase {
     });
   }
 
+  List<Message> unreadMentions(Conversation room) => access(<Message>[], (db) {
+    final result = <Message>[];
+    for (final row in db.select(
+      '''
+      SELECT seq, payload FROM messages WHERE room=? AND membership=? AND seq>=? AND seq>?
+      AND (instr(payload,'@')>0 OR instr(payload,'＠')>0)
+    ''',
+      [room.id, room.membership, room.visibleFrom, room.read],
+    )) {
+      try {
+        final m = Message.fromJson(jsonDecode(row['payload']));
+        if (m.roomId == room.id && m.seq == row['seq']) result.add(m);
+      } on Object {
+        // Normal history sync can refill damaged rows.
+      }
+    }
+    return result;
+  });
+
   int completed(Conversation room) => access<int>(0, (db) {
     final row = db.select(
       'SELECT completed FROM change_progress WHERE room=? AND membership=?',

@@ -15,30 +15,31 @@ class PersonAvatar extends StatelessWidget {
     this.chat,
     this.person, {
     super.key,
-    required this.onTap,
     required this.onMention,
   });
   final Person person;
   final ChatController chat;
-  final VoidCallback onTap, onMention;
+  final VoidCallback onMention;
   @override
   Widget build(BuildContext context) => Semantics(
     label: '${person.name}的头像',
-    hint: '点击查看私聊，长按提及',
+    hint: '点击查看用户详情，长按提及',
     button: true,
-    child: InkWell(
-      customBorder: const CircleBorder(),
-      onTap: onTap,
-      onLongPress: onMention,
-      child: SizedBox.square(
-        dimension: 44,
-        child: Center(
-          child: ChatAvatar(
-            chat,
-            person.name,
-            person.avatarUrl,
-            size: 32,
-            userId: person.id,
+    child: PanelAnchor(
+      builder: (source) => InkWell(
+        customBorder: const CircleBorder(),
+        onTap: () => UserDetails.show(source, chat, person),
+        onLongPress: onMention,
+        child: SizedBox.square(
+          dimension: 44,
+          child: Center(
+            child: ChatAvatar(
+              chat,
+              person.name,
+              person.avatarUrl,
+              size: 32,
+              userId: person.id,
+            ),
           ),
         ),
       ),
@@ -46,16 +47,24 @@ class PersonAvatar extends StatelessWidget {
   );
 }
 
-class FriendDialog extends StatefulWidget {
-  const FriendDialog(this.chat, this.person, {super.key, required this.direct});
+class UserDetails extends StatefulWidget {
+  const UserDetails(this.chat, this.person, {super.key});
   final ChatController chat;
   final Person person;
-  final bool direct;
+
+  static Future<void> show(
+    BuildContext context,
+    ChatController chat,
+    Person person,
+  ) => showPanel<void>(
+    context: context,
+    builder: (_) => UserDetails(chat, person),
+  );
   @override
-  State<FriendDialog> createState() => _FriendDialogState();
+  State<UserDetails> createState() => _UserDetailsState();
 }
 
-class _FriendDialogState extends State<FriendDialog> {
+class _UserDetailsState extends State<UserDetails> {
   final id = ChatApi.newId();
   bool busy = false;
   String? error;
@@ -86,50 +95,78 @@ class _FriendDialogState extends State<FriendDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => PanelDialog(
-    widget.direct ? '私聊' : '加好友',
-    Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Center(
-          child: ChatAvatar(
-            widget.chat,
-            widget.person.name,
-            widget.person.avatarUrl,
-            userId: widget.person.id,
-            size: 60,
-          ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.chat,
+    builder: (context, _) {
+      final chat = widget.chat;
+      final direct = chat.repo.rooms.values
+          .where((t) => !t.room.group && t.room.peer?.id == widget.person.id)
+          .firstOrNull;
+      final person = direct?.room.peer ?? widget.person;
+      final pending = chat.sentInvitations.containsValue(person.id);
+      final online = chat.isOnline(person.id);
+      return PanelDialog(
+        '用户详情',
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: ChatAvatar(
+                chat,
+                person.name,
+                person.avatarUrl,
+                userId: person.id,
+                size: 76,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              person.name,
+              style: context.ui.title,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'ID ${person.id}  ·  ${chat.localOnly
+                  ? '连接已断开'
+                  : online
+                  ? '在线'
+                  : '离线'}',
+              textAlign: TextAlign.center,
+              style: context.ui.caption,
+            ),
+            const SizedBox(height: 22),
+            if (error != null) ErrorLine(error!),
+            if (direct != null)
+              FilledButton.icon(
+                icon: const Icon(LucideIcons.messageCircle, size: 18),
+                onPressed: () {
+                  final navigator = Navigator.of(context);
+                  if (chat.active != direct && chat.repo.owns(direct)) {
+                    navigator.popUntil((route) => route.isFirst);
+                    chat.select(direct.room.id);
+                  } else {
+                    navigator.pop();
+                  }
+                },
+                label: Text(chat.active == direct ? '返回私聊' : '进入私聊'),
+              )
+            else if (person.id != chat.me.id)
+              FilledButton.icon(
+                icon: const Icon(LucideIcons.userPlus, size: 18),
+                onPressed: busy || chat.localOnly || pending ? null : submit,
+                label: Text(
+                  pending
+                      ? '等待对方确认'
+                      : busy
+                      ? '正在申请…'
+                      : '申请私聊',
+                ),
+              ),
+          ],
         ),
-        const SizedBox(height: 12),
-        Text(
-          widget.person.name,
-          style: context.ui.title,
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          widget.direct ? '你们已是好友' : '对方同意后即可私聊，已有私聊会直接打开。',
-          textAlign: TextAlign.center,
-          style: context.ui.caption,
-        ),
-        if (error != null) ErrorLine(error!),
-        const SizedBox(height: 20),
-        FilledButton(
-          onPressed: busy
-              ? null
-              : widget.direct
-              ? () => Navigator.pop(context)
-              : submit,
-          child: Text(
-            widget.direct
-                ? '返回私聊'
-                : busy
-                ? '正在申请…'
-                : '发起私聊',
-          ),
-        ),
-      ],
-    ),
+      );
+    },
   );
 }
 

@@ -1,13 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'motion.dart';
+
 /// Keep both endpoints stationary while the selected Hero moves between them.
 Widget fadePage(
   BuildContext context,
   Animation<double> animation,
   Animation<double> secondaryAnimation,
   Widget child,
-) => FadeTransition(
-  opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
+) => MotionBuilder(
+  animation: animation,
+  builder: (t, child) => Opacity(opacity: t, child: child),
   child: child,
 );
 
@@ -29,6 +32,7 @@ class FlyingThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Hero(
     tag: tag,
+    curve: Curves.easeOutCubic,
     createRectTween: (begin, end) => RectTween(begin: begin, end: end),
     flightShuttleBuilder: (_, animation, _, _, _) => AnimatedBuilder(
       animation: animation,

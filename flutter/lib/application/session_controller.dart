@@ -214,6 +214,7 @@ class SessionController extends ChangeNotifier {
     );
     repo.restore();
     await controller.appearance.restore();
+    await controller.performance.restore();
     await controller.alerts.restore();
     if (!restoreLocal) {
       repo.me = user;

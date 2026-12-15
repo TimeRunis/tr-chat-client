@@ -3,7 +3,12 @@ import 'dart:io';
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/services.dart' show MethodCall, MethodChannel;
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, SystemChannels;
+import 'package:tr_chat/application/performance.dart';
+import 'package:tr_chat/ui/bubble_menu.dart';
+import 'package:tr_chat/features/chat/thumbnail.dart';
+import 'package:tr_chat/features/chat/attachment_view.dart';
 import 'package:tr_chat/application/windows_file_drop.dart';
 import 'package:tr_chat/ui/file_drop_overlay.dart';
 import 'package:material_ui/material_ui.dart';
@@ -51,6 +56,7 @@ Future<ChatController> workspace(WidgetTester tester, Size size) async {
       theme: const Palette(false).theme,
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('zh', 'CN')],
+      builder: (context, child) => AccountTheme(chat, child: child!),
       home: Workspace(chat, logout: () {}, onTheme: (_) {}),
     ),
   );
@@ -59,6 +65,584 @@ Future<ChatController> workspace(WidgetTester tester, Size size) async {
 }
 
 void main() {
+  testWidgets(
+    'cross-tab navigation passes each page and finger drags drive the same lens',
+    (tester) async {
+      await workspace(tester, const Size(390, 820));
+      final pages = tester.widget<PageView>(find.byType(PageView)).controller!;
+      final lens = find.byKey(const ValueKey('liquid-lens'));
+      final first = tester.getCenter(find.text('全部'));
+      final last = tester.getCenter(find.text('私聊'));
+      void checkLens() {
+        final x = first.dx + (last.dx - first.dx) * pages.page! / 3;
+        expect(tester.getCenter(lens).dx, closeTo(x, 1));
+      }
+
+      await tester.tap(find.text('私聊'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(pages.page, inExclusiveRange(.65, 1.5));
+      checkLens();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(pages.page, inExclusiveRange(1.5, 2.6));
+      checkLens();
+      await tester.pumpAndSettle();
+      expect(pages.page, 3);
+      expect(lens, findsNothing);
+      final gesture = await tester.startGesture(last);
+      await gesture.moveTo((first + last) / 2);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(pages.page, closeTo(1.5, .02));
+      checkLens();
+      await gesture.moveTo(tester.getCenter(find.text('未读')));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(pages.page, 1);
+      final swipe = await tester.startGesture(const Offset(330, 330));
+      await swipe.moveBy(const Offset(-246, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(pages.page, closeTo(1.63, .02));
+      checkLens();
+      await swipe.up();
+      await tester.pumpAndSettle();
+      expect(pages.page, 2);
+      await tester.tap(find.text('全部'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 75));
+      await tester.tap(find.text('私聊'));
+      await tester.pumpAndSettle();
+      expect(pages.page, 3);
+      expect(lens, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'wide sidebar slides both ways and preserves search, draft and interrupted motion',
+    (tester) async {
+      final chat = await workspace(tester, const Size(1030, 820));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '设计');
+      await tester.enterText(find.byType(TextField).last, '仍在输入');
+      await tester.pumpAndSettle();
+      final pane = find.byType(ChatView);
+      double left() => tester.getTopLeft(pane).dx;
+      final width = left();
+      expect(width, 305);
+      await tester.tap(find.byTooltip('收起侧栏'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(left(), inExclusiveRange(0, width / 2));
+      await tester.pumpAndSettle();
+      expect(left(), 0);
+      expect(find.text('设计'), findsNothing);
+      expect(find.text('仍在输入'), findsOneWidget);
+      await tester.tap(find.byTooltip('展开侧栏'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      final partial = left();
+      expect(partial, inExclusiveRange(width / 2, width));
+      await tester.tap(find.byTooltip('收起侧栏'));
+      await tester.pump();
+      expect(left(), closeTo(partial, .1));
+      await tester.pumpAndSettle();
+      expect(left(), 0);
+      await chat.performance.save(animations: false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('展开侧栏'));
+      await tester.pump();
+      expect(left(), width);
+      expect(find.text('设计'), findsOneWidget);
+      expect(chat.active!.draft, '仍在输入');
+    },
+  );
+
+  for (final width in [390.0, 1030.0]) {
+    testWidgets(
+      'group panel flies from the pressed button and eases out at $width',
+      (tester) async {
+        final chat = await workspace(tester, Size(width, 820));
+        await chat.performance.save(durationMs: 800);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('设计小组'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(
+          tester
+              .widget<ConversationReveal>(find.byType(ConversationReveal))
+              .progress,
+          closeTo(.5, .01),
+        );
+        await tester.pumpAndSettle();
+        final button = find.byTooltip('群聊信息');
+        final source = tester.getCenter(button);
+        final shell = find.byKey(const ValueKey('panel-flight'));
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump();
+        expect(tester.getCenter(shell), source);
+        await tester.pump(const Duration(milliseconds: 200));
+        final quarter = tester.getSize(shell);
+        await tester.pump(const Duration(milliseconds: 200));
+        final half = tester.getSize(shell);
+        expect(
+          quarter.width - tester.getSize(button).width,
+          greaterThan(half.width - quarter.width),
+        );
+        await tester.pump(const Duration(milliseconds: 390));
+        expect(shell, findsOneWidget);
+        await tester.pumpAndSettle();
+        expect(shell, findsNothing);
+        await tester.tap(find.byTooltip('关闭'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect((tester.getCenter(shell) - source).distance, lessThan(42));
+        await tester.pumpAndSettle();
+        expect(find.byType(PanelDialog), findsNothing);
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 130));
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.byType(PanelDialog), findsNothing);
+        expect(shell, findsNothing);
+      },
+    );
+  }
+
+  testWidgets(
+    'animation settings survive restart and disabling skips chat, glass and dialog flights',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.byTooltip('账号与外观'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('性能设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('500 毫秒'), findsOneWidget);
+      final slider = find.byType(Slider);
+      await tester.tapAt(tester.getCenter(slider) + const Offset(84, 0));
+      await tester.pumpAndSettle();
+      final value = tester.widget<Slider>(slider).value.toInt();
+      expect(value, greaterThan(500));
+      await tester.tap(find.text('界面动画'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Slider>(slider).onChanged, isNull);
+      final restored = PerformanceSettings(chat.repo.outbox);
+      await restored.restore();
+      expect(restored.animations, isFalse);
+      expect(restored.durationMs, value);
+      expect(restored.autoplay, isTrue);
+      restored.dispose();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('群聊'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('liquid-lens')), findsNothing);
+      await tester.tap(find.text('设计小组'));
+      await tester.pump();
+      expect(
+        tester
+            .widget<ConversationReveal>(find.byType(ConversationReveal))
+            .progress,
+        1,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('群聊信息'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        ModalRoute.of(tester.element(find.byType(PanelDialog)))!
+            .animation!
+            .isCompleted,
+        isTrue,
+      );
+      expect(find.byKey(const ValueKey('panel-flight')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'group member details open in place and return to the same panel',
+    (tester) async {
+      await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('群聊信息'));
+      await tester.pumpAndSettle();
+      final member = find
+          .descendant(
+            of: find.byType(PanelDialog),
+            matching: find.byType(PersonAvatar),
+          )
+          .first;
+      await tester.ensureVisible(member);
+      await tester.pumpAndSettle();
+      final source = tester.getCenter(member);
+      await tester.tap(member);
+      await tester.pump();
+      await tester.pump();
+      expect(
+        tester.getCenter(find.byKey(const ValueKey('panel-flight'))),
+        source,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('用户详情'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(PanelDialog), findsOneWidget);
+      expect(tester.getCenter(member), source);
+    },
+  );
+
+  testWidgets('liquid lens only appears during tap or drag and follows theme', (
+    tester,
+  ) async {
+    final chat = await workspace(tester, const Size(390, 800));
+    const color = Color(0xff7b23a5);
+    await chat.appearance.save({'light.accent': color.toARGB32()});
+    await tester.pumpAndSettle();
+    final lens = find.byKey(const ValueKey('liquid-lens'));
+    expect(lens, findsNothing);
+    expect(tester.widget<Text>(find.text('全部')).style!.color, color);
+    await tester.tap(find.text('群聊'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 115));
+    expect(lens, findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(lens, findsNothing);
+    await chat.performance.save(glass: false);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全部'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(lens, findsNothing);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('账号与外观'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('性能设置'));
+    await tester.pumpAndSettle();
+    expect(tester.element(find.text('玻璃效果')).accent, color);
+  });
+
+  testWidgets(
+    'unread mentions replace latest preview and jump across history pages',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 790));
+      final api = chat.repo.api as PreviewApi;
+      final rows = api.messages['1']!;
+      for (int seq = 8; seq <= 97; seq++) {
+        final text = seq == 10
+            ? '@林一 这里有第一条'
+            : seq == 48
+            ? '＠林一 这是第二条'
+            : '普通消息 $seq';
+        rows.add(
+          Message('m$seq', '1', '2', 'c$seq', text, DateTime.now(), seq),
+        );
+      }
+      api.rows.first.addAll(
+        summary(
+          membership: 'm1',
+          latest: rows.length,
+          unread: 90,
+          last: rows.last,
+        ),
+      );
+      await chat.sync(full: true);
+      await tester.pumpAndSettle();
+      expect(find.text('[有人@我] @林一 这里有第一条'), findsOneWidget);
+      expect(find.text('普通消息 97'), findsNothing);
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(chat.active!.room.read, 97);
+      expect(find.text('2 条@我'), findsOneWidget);
+      await tester.tap(find.text('2 条@我'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('m10')).hitTestable(), findsOneWidget);
+      expect(find.text('有人@我'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭提醒'));
+      await tester.pumpAndSettle();
+      expect(find.text('有人@我'), findsNothing);
+      await tester.tap(find.byTooltip('返回会话'));
+      await tester.pumpAndSettle();
+      expect(find.text('普通消息 97'), findsOneWidget);
+      expect(find.textContaining('[有人@我]'), findsNothing);
+    },
+  );
+
+  testWidgets('floating direct filter and drawer settings persist by account', (
+    tester,
+  ) async {
+    final chat = await workspace(tester, const Size(320, 640));
+    expect(tester.getCenter(find.byTooltip('账号与外观')).dy, lessThan(80));
+    expect(tester.getCenter(find.text('私聊')).dy, greaterThan(560));
+    await tester.tap(find.text('私聊'));
+    await tester.pumpAndSettle();
+    expect(find.text('林夏'), findsOneWidget);
+    expect(find.text('设计小组'), findsNothing);
+    await tester.tap(find.byTooltip('账号与外观'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('性能设置'));
+    await tester.pumpAndSettle();
+    for (final text in ['自动播放动图', '玻璃效果']) {
+      await tester.tap(find.text(text));
+      await tester.pumpAndSettle();
+    }
+    final restored = PerformanceSettings(chat.repo.outbox);
+    await restored.restore();
+    expect(restored.autoplay, isFalse);
+    expect(restored.glass, isFalse);
+    expect(find.text('动态头像'), findsNothing);
+    restored.dispose();
+  });
+
+  testWidgets('dragging the floating bar moves the list before release', (
+    tester,
+  ) async {
+    await workspace(tester, const Size(760, 680));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('全部')),
+    );
+    await gesture.moveTo(tester.getCenter(find.text('群聊')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(find.byKey(const ValueKey('liquid-lens')), findsOneWidget);
+    expect(find.text('林夏'), findsNothing);
+    expect(find.text('设计小组'), findsOneWidget);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('林夏'), findsNothing);
+    expect(find.text('设计小组'), findsOneWidget);
+    await tester.dragFrom(
+      tester.getCenter(find.text('群聊')),
+      const Offset(68, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('林夏'), findsOneWidget);
+    expect(find.text('设计小组'), findsNothing);
+  });
+
+  testWidgets(
+    'custom Android menu copies the selected range and supports select all',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      final original = chat.active!.messages.lastWhere(
+        (m) => m.sender == me.id,
+      );
+      final target = find.text(original.text);
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = call.arguments['text'];
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tester.longPress(target);
+      await tester.pumpAndSettle();
+      expect(find.byType(BubbleMenu), findsOneWidget);
+      expect(find.byType(AdaptiveTextSelectionToolbar), findsNothing);
+      final editable = tester
+          .widgetList<EditableText>(find.byType(EditableText))
+          .firstWhere((w) => w.controller.text == original.text);
+      final selection = editable.controller.selection;
+      expect(selection.isCollapsed, isFalse);
+      expect(selection.textInside(original.text), isNot(original.text));
+      await tester.tap(find.text('复制'));
+      await tester.pumpAndSettle();
+      expect(copied, selection.textInside(original.text));
+      await tester.longPress(target);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全选'));
+      await tester.pumpAndSettle();
+      expect(
+        editable.controller.selection.textInside(original.text),
+        original.text,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'touching outside a message clears selection without consuming the tap',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final rows = chat.active!.messages;
+      final text = rows.last.text;
+      final target = find.text(text);
+      for (final where in ['background', 'other', 'composer']) {
+        await tester.longPress(target);
+        await tester.pumpAndSettle();
+        final editable = tester
+            .widgetList<EditableText>(find.byType(EditableText))
+            .firstWhere((w) => w.controller.text == text);
+        expect(editable.controller.selection.isCollapsed, isFalse);
+        expect(find.byType(BubbleMenu), findsOneWidget);
+        if (where == 'background') {
+          await tester.tapAt(Offset(370, tester.getCenter(target).dy));
+        } else if (where == 'other') {
+          await tester.tap(find.text(rows[rows.length - 2].text));
+        } else {
+          await tester.tap(find.byType(TextField).last);
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(BubbleMenu), findsNothing, reason: where);
+        expect(
+          editable.controller.selection.isCollapsed,
+          isTrue,
+          reason: where,
+        );
+        if (where == 'composer') {
+          expect(
+            tester
+                .widget<TextField>(find.byType(TextField).last)
+                .focusNode!
+                .hasFocus,
+            isTrue,
+          );
+        }
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets('large gallery originals are opt-in separately per photo', (
+    tester,
+  ) async {
+    final chat = await workspace(tester, const Size(390, 820));
+    final t = chat.repo.rooms['1']!;
+    final nav = Navigator.of(tester.element(find.byType(Workspace)));
+    nav.push(
+      MaterialPageRoute<void>(
+        builder: (_) => ImageGallery(
+          chat,
+          t,
+          [
+            for (final id in ['1-1', '1-2'])
+              (
+                messageId: id,
+                file: Attachment(
+                  id,
+                  'image.jpg',
+                  Attachment.autoImageLimit + 1,
+                  'image/jpeg',
+                ),
+              ),
+          ],
+          initialIndex: 0,
+          fromFiles: true,
+          showGrid: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(
+      tester
+          .widget<AttachmentView>(find.byType(AttachmentView).first)
+          .previewOnly,
+      isTrue,
+    );
+    expect(
+      tester.getCenter(find.text('显示原图')).dy,
+      lessThan(tester.getCenter(find.byType(Thumbnail).first).dy),
+    );
+    await tester.tap(find.text('显示原图'));
+    await tester.pump();
+    expect(find.text('显示原图'), findsNothing);
+    await tester.tap(find.byType(Thumbnail).last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('显示原图'), findsOneWidget);
+    expect(find.text('2 / 2'), findsOneWidget);
+  });
+  testWidgets(
+    'chat and both group file layouts render small animated originals',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      final t = chat.repo.rooms['1']!;
+      const file = Attachment(
+        'small',
+        'a.webp',
+        Attachment.autoImageLimit,
+        'image/webp',
+        isAnimated: true,
+      );
+      final api = chat.repo.api as PreviewApi;
+      api.files.paths[file.id] = File(
+        'tool/media/flutter_assets/preview/gecko-320-213.jpg',
+      ).absolute;
+      final nav = Navigator.of(tester.element(find.byType(Workspace)));
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            body: Column(
+              children: [
+                for (final (i, compact) in [false, true, true].indexed)
+                  SizedBox(
+                    height: 140,
+                    width: 180,
+                    child: Thumbnail(
+                      chat,
+                      t,
+                      file,
+                      compact: compact,
+                      messageId: 'item-$i',
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pump();
+      expect(find.text('动图'), findsNWidgets(3));
+      expect(
+        tester
+            .widgetList<Image>(find.byType(Image))
+            .where((w) => w.image is ResizeImage),
+        hasLength(3),
+      );
+      await chat.performance.save(autoplay: false);
+      await tester.pump();
+      expect(
+        tester
+            .widgetList<Image>(find.byType(Image))
+            .where((w) => w.image is ResizeImage),
+        isEmpty,
+      );
+      final roundTrip = Attachment.fromJson(file.toJson());
+      expect(roundTrip.autoAnimate, isTrue);
+      expect(
+        Attachment.fromJson({...file.toJson(), 'size': '5242881'}).autoAnimate,
+        isFalse,
+      );
+      expect(
+        Attachment.fromJson({...file.toJson()}..remove('isAnimated'))
+            .autoAnimate,
+        isFalse,
+      );
+    },
+  );
   testWidgets(
     'competing edit preserves work and blocks overwrite until reloaded',
     (tester) async {
@@ -999,11 +1583,14 @@ void main() {
       expect(find.text('选择要 @ 的人'), findsNothing);
       await tester.tap(avatar);
       await tester.pumpAndSettle();
-      expect(find.text('加好友'), findsOneWidget);
-      await tester.tap(find.text('发起私聊'));
+      expect(find.text('用户详情'), findsOneWidget);
+      await tester.tap(find.text('进入私聊'));
       await tester.pumpAndSettle();
       expect(chat.active!.room.group, isFalse);
       expect(chat.active!.room.title, '林夏');
+      await tester.tap(find.byTooltip('用户详情'));
+      await tester.pumpAndSettle();
+      expect(find.text('返回私聊'), findsOneWidget);
       chat.stop();
     },
   );
@@ -1122,6 +1709,56 @@ void main() {
       chat.stop();
     },
   );
+  testWidgets(
+    'chat viewport scales large media and gently raises the long edge of tiny images',
+    (tester) async {
+      Future<Size> measure(Size viewport, Size natural) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Center(
+              child: MessageViewport(
+                viewport,
+                child: MediaBubble(
+                  video: false,
+                  child: SizedBox.fromSize(size: natural),
+                ),
+              ),
+            ),
+          ),
+        );
+        return tester.getSize(find.byType(MediaBubble));
+      }
+
+      const narrow = Size(320, 630), wide = Size(760, 900);
+      const small = Size(32, 16);
+      expect(await measure(narrow, small), const Size(80, 40));
+      expect(await measure(wide, small), const Size(116, 58));
+      expect(await measure(narrow, const Size(132, 110)), const Size(132, 110));
+      for (final area in [narrow, wide]) {
+        for (final ratio in [1.0, 1.7, .35]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Center(
+                child: MessageViewport(
+                  area,
+                  child: MediaBubble(
+                    video: false,
+                    child: AspectRatio(aspectRatio: ratio),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final size = tester.getSize(find.byType(MediaBubble));
+          expect(size.aspectRatio, closeTo(ratio, .001));
+          expect(size.width, lessThanOrEqualTo(area == narrow ? 196 : 416));
+          expect(size.height, lessThanOrEqualTo(area == narrow ? 248 : 464));
+          if (ratio == 1 && area == wide) expect(size.width, greaterThan(360));
+        }
+      }
+    },
+  );
+
   testWidgets(
     'media keeps portrait and landscape ratio with centered video overlay',
     (tester) async {

@@ -21,6 +21,42 @@ void main() {
     await repo.refresh();
   });
   tearDown(() => chat.dispose());
+  test(
+    'local mention reminders skip own messages, stale versions and recalls',
+    () {
+      final t = repo.rooms['1']!;
+      t.members = [me, lin, const Person('8', '林一一')];
+      Message item(
+        int seq,
+        String text, {
+        String sender = '2',
+        int version = 0,
+        bool recalled = false,
+      }) => Message(
+        'm$seq',
+        '1',
+        sender,
+        'c$seq',
+        text,
+        DateTime.now(),
+        seq,
+        changeSeq: version,
+        recalledBy: recalled ? sender : null,
+      );
+      repo.accept(t, item(8, '@林一一 你好'));
+      repo.accept(t, item(9, '@林一 自己', sender: me.id));
+      repo.accept(t, item(10, '＠林一 看一下'));
+      repo.accept(t, item(11, '@林一 明天'));
+      expect(t.mentions.items.map((m) => m.seq), [10, 11]);
+      repo.applyChanges(t, [item(10, '已修改', version: 1)]);
+      repo.accept(t, item(10, '＠林一 看一下'));
+      expect(t.mentions.after(7)?.seq, 11);
+      repo.applyChanges(t, [item(11, '', version: 2, recalled: true)]);
+      expect(t.mentions.items, isEmpty);
+      expect(t.room.read, 7);
+    },
+  );
+
   test('server address and proxy prefix', () {
     expect(
       parseServer(' https://example.org/chat/ ').toString(),

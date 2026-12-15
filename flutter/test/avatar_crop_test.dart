@@ -46,8 +46,8 @@ void main() {
           () => encodeAvatar(image, region),
         ))!;
         final output = img.decodeWebP(bytes)!;
-        expect(output.width, region.width);
-        expect(output.height, region.height);
+        expect(output.width, 512);
+        expect(output.height, 512);
         expect(output.numFrames, 1);
       },
     );

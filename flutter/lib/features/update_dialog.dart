@@ -1,0 +1,228 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart' show CancelToken;
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../data/app_update.dart';
+import '../data/device_store.dart';
+import '../ui/file_card.dart';
+import '../ui/theme.dart';
+import '../ui/motion.dart';
+
+class UpdateCheck extends StatefulWidget {
+  const UpdateCheck({
+    super.key,
+    required this.child,
+    required this.store,
+    this.proxy,
+  });
+  final Widget child;
+  final DeviceStore store;
+  final Uri? proxy;
+  @override
+  State<UpdateCheck> createState() => _UpdateCheckState();
+}
+
+class _UpdateCheckState extends State<UpdateCheck> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => check());
+  }
+
+  Future<void> check() async {
+    if (!mounted) return;
+    final client = UpdateService(widget.proxy);
+    try {
+      const key = 'update.checked';
+      final last = DateTime.tryParse(await widget.store.read(key) ?? '');
+      if (last != null && DateTime.now().difference(last).inHours < 12) return;
+      final update = await client.check();
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      if (update != null) {
+        UpdateDialog.show(context, widget.proxy, release: update);
+      }
+      await widget.store.write(key, DateTime.now().toUtc().toIso8601String());
+    } catch (_) {
+      // A failed background check must not interrupt login or offline use.
+    } finally {
+      client.close();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+class UpdateDialog extends StatefulWidget {
+  const UpdateDialog(this.proxy, this.release, {super.key});
+  final Uri? proxy;
+  final AppUpdate? release;
+  static Future<void> show(
+    BuildContext context,
+    Uri? proxy, {
+    AppUpdate? release,
+  }) => showDialog<void>(
+    context: context,
+    animationStyle: context.dialogMotion,
+    builder: (_) => UpdateDialog(proxy, release),
+  );
+  @override
+  State<UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<UpdateDialog> {
+  late final service = UpdateService(widget.proxy);
+  late AppUpdate? release = widget.release;
+  final token = CancelToken();
+  File? file;
+  bool busy = false;
+  double? progress;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (release == null) check();
+  }
+
+  Future<void> check() async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      release = await service.check();
+    } catch (_) {
+      error = '无法检查更新，请稍后重试。';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> update() async {
+    final asset = release?.installer;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      if (asset == null) {
+        if (!await launchUrl(
+          release?.page ?? Uri.parse(releases),
+          mode: LaunchMode.externalApplication,
+        )) {
+          throw const FormatException();
+        }
+      } else {
+        file ??= await service.download(asset, token, (value) {
+          if (mounted && value - (progress ?? -1) >= .01) {
+            setState(() => progress = value);
+          }
+        });
+        if (!mounted || token.isCancelled) return;
+        if (!await service.install(file!)) {
+          error = '请允许 TR Chat 安装应用，返回后点「继续安装」。';
+          return;
+        }
+      }
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      error = asset == null ? '无法打开发布页。' : '更新未完成，请重试或前往发布页下载。';
+    } finally {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          progress = null;
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    token.cancel();
+    service.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final latest = release;
+    final asset = latest?.installer;
+    return AlertDialog(
+      scrollable: true,
+      title: Text(
+        latest == null ? '检查更新' : '发现新版本 ${latest.tag}',
+        style: context.ui.title,
+      ),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('当前版本 $installedVersion', style: context.ui.caption),
+            const SizedBox(height: 12),
+            if (latest == null && !busy && error == null) const Text('暂未发现新版本'),
+            if (latest != null && latest.notes.isNotEmpty)
+              Text(latest.notes, maxLines: 10, overflow: TextOverflow.ellipsis),
+            if (asset != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                '安装包 ${readableSize(asset.size)} · 下载后校验 SHA-256',
+                style: context.ui.caption,
+              ),
+            ],
+            if (busy) ...[
+              const SizedBox(height: 12),
+              LinearProgressIndicator(value: progress),
+            ],
+            if (error != null)
+              Text(error!, style: TextStyle(color: context.ui.danger)),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            busy
+                ? '取消'
+                : latest == null
+                ? '关闭'
+                : '稍后',
+          ),
+        ),
+        if (!busy && error != null && latest == null)
+          TextButton(onPressed: check, child: const Text('重试')),
+        if (!busy && error != null && asset != null)
+          TextButton(
+            onPressed: () async {
+              try {
+                await launchUrl(
+                  latest!.page,
+                  mode: LaunchMode.externalApplication,
+                );
+              } catch (_) {
+                if (mounted) setState(() => error = '无法打开发布页。');
+              }
+            },
+            child: const Text('发布页'),
+          ),
+        if (!busy && (latest != null || error != null))
+          FilledButton(
+            onPressed: update,
+            child: Text(
+              asset == null
+                  ? '前往发布页'
+                  : file == null
+                  ? '下载并安装'
+                  : '继续安装',
+            ),
+          ),
+      ],
+    );
+  }
+}

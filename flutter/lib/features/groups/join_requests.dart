@@ -5,6 +5,7 @@ import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
 import '../../ui/controls.dart';
+import '../../ui/motion.dart';
 import '../../ui/theme.dart';
 import '../chat/chat_avatar.dart';
 
@@ -12,8 +13,7 @@ Future<void> showJoinRequests(
   BuildContext context,
   ChatController chat, [
   Timeline? group,
-]) =>
-    showDialog<void>(context: context, builder: (_) => _Requests(chat, group));
+]) => showPanel<void>(context: context, builder: (_) => _Requests(chat, group));
 
 class _Requests extends StatefulWidget {
   const _Requests(this.chat, this.group);
@@ -81,6 +81,7 @@ class _RequestsState extends State<_Requests> {
     String note = '';
     final ok = await showDialog<bool>(
       context: context,
+      animationStyle: context.dialogMotion,
       builder: (ctx) => AlertDialog(
         title: Text('$action ${item.applicant.name} 的入群申请？'),
         content: TextField(

@@ -170,9 +170,13 @@ class _JoinGroupState extends State<JoinGroup> {
                   ),
           ),
         ],
-        TextButton(
-          onPressed: busy ? null : () => showJoinRequests(context, widget.chat),
-          child: const Text('我的入群申请'),
+        PanelAnchor(
+          builder: (source) => TextButton(
+            onPressed: busy
+                ? null
+                : () => showJoinRequests(source, widget.chat),
+            child: const Text('我的入群申请'),
+          ),
         ),
       ],
     );

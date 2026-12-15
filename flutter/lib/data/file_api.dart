@@ -9,6 +9,8 @@ import 'package:dio/io.dart';
 
 import '../domain/models.dart';
 import 'chat_api.dart';
+import 'chunk_upload.dart';
+import 'media_info.dart';
 import 'network_client.dart';
 
 typedef UploadStatus = ({String state, String? fileId, Duration? retryAfter});
@@ -19,7 +21,19 @@ class FileApi {
     Map<String, String> Function() headers, {
     Uri? proxy,
     bool ignoreCertificate = false,
-  }) : _dio =
+  }) : _storage =
+           Dio(
+               BaseOptions(
+                 followRedirects: false,
+                 connectTimeout: const Duration(seconds: 10),
+                 sendTimeout: const Duration(minutes: 2),
+                 receiveTimeout: const Duration(minutes: 2),
+               ),
+             )
+             ..httpClientAdapter = IOHttpClientAdapter(
+               createHttpClient: () => networkClient(server, proxy: proxy),
+             ),
+       _dio =
            Dio(
                BaseOptions(
                  baseUrl: '$server/api/v1',
@@ -45,7 +59,11 @@ class FileApi {
                ),
              );
   final Dio _dio;
-  void close() => _dio.close(force: true);
+  final Dio _storage;
+  void close() {
+    _dio.close(force: true);
+    _storage.close(force: true);
+  }
 
   Duration? _delay(Headers? headers) {
     final seconds = int.tryParse(headers?.value('retry-after') ?? '');
@@ -55,6 +73,10 @@ class FileApi {
   ChatError _failure(DioException e) {
     if (CancelToken.isCancel(e)) return const ChatError('传输已取消', 499);
     final response = e.response;
+    if (e.requestOptions.uri.scheme == 'https' &&
+        e.requestOptions.baseUrl.isEmpty) {
+      return ChatError('远程存储传输失败，请重试', 503, _delay(response?.headers));
+    }
     dynamic data = response?.data;
     if (data is String) {
       try {
@@ -65,6 +87,8 @@ class FileApi {
     }
     final code = data is Map ? data['code'] as String? : null;
     final message = switch (code) {
+      'AVATAR_DIMENSIONS_INVALID' => '头像必须为 512 × 512 像素',
+      'UPLOAD_PENDING' => '文件正在处理，请稍后重试',
       'FILE_TOO_LARGE' => '文件超过服务器大小限制，请选择较小的文件',
       'FILE_TYPE_REJECTED' => '服务器不接受此文件类型',
       'FILE_QUOTA' => '附件存储空间不足',
@@ -108,19 +132,18 @@ class FileApi {
     String? membership,
   }) async {
     try {
-      final response = await _dio.put<Json>(
-        path,
-        data: FormData.fromMap({
+      final data = await ChunkUpload(_dio, _storage, CancelToken(), null).run(
+        '$path/uploads',
+        {
+          'clientUploadId': ChatApi.newId(),
           'membershipId': ?membership,
-          'file': MultipartFile.fromBytes(
-            bytes,
-            filename: 'avatar.webp',
-            contentType: DioMediaType('image', 'webp'),
-          ),
-        }),
+          'size': '${bytes.length}',
+          'mediaType': 'image/webp',
+        },
+        bytes.length,
+        (start, end) => Stream.value(Uint8List.sublistView(bytes, start, end)),
       );
-      final data = response.data?['data'];
-      if (data is! Json || data['avatarUrl'] is! String) {
+      if (data['avatarUrl'] is! String) {
         throw const ChatError('头像上传结果不完整', 400);
       }
       return data;
@@ -147,40 +170,37 @@ class FileApi {
     final file = item.file!;
     final room = '/conversations/${item.roomId}';
     try {
-      late Response<Json> response;
-      if (check) {
-        response = await _dio.get<Json>(
-          '$room/uploads/${file.uploadId}',
-          queryParameters: {'membershipId': item.membership},
-          cancelToken: token,
-        );
-      } else {
-        final source = File(file.path);
-        if (await source.length() != file.size) {
-          throw const ChatError('原文件已更改，请重新选择', 400);
-        }
-        final data = FormData.fromMap({
-          'membershipId': item.membership,
+      final source = File(file.path);
+      final result = await ChunkUpload(_dio, _storage, token, progress).run(
+        '$room/uploads',
+        {
           'clientUploadId': file.uploadId,
-          'file': await MultipartFile.fromFile(file.path, filename: file.name),
-        });
-        response = await _dio.post<Json>(
-          '$room/files',
-          data: data,
-          cancelToken: token,
-          onSendProgress: (n, total) {
-            if (total > 0) progress(n / total);
-          },
-        );
-      }
-      final result = response.data?['data'];
-      if (result is! Json || result['state'] is! String) {
+          'membershipId': item.membership,
+          'name': file.name,
+          'size': '${file.size}',
+          'mediaType': file.mime ?? mediaMime(file.name),
+          'isAnimated': file.isAnimated,
+        },
+        file.size,
+        (start, end) async* {
+          if (await source.length() != file.size) {
+            throw const ChatError('原文件已更改，请重新选择', 400);
+          }
+          yield* source
+              .openRead(start, end)
+              .map(
+                (bytes) =>
+                    bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+              );
+        },
+      );
+      if (result['state'] is! String) {
         throw const ChatError('无法识别上传结果', 400);
       }
       return (
         state: result['state'] as String,
         fileId: result['fileId'] as String?,
-        retryAfter: _delay(response.headers),
+        retryAfter: null,
       );
     } on DioException catch (e) {
       throw _failure(e);
@@ -226,11 +246,7 @@ class FileApi {
 
   Future<Uint8List> _readThumbnail(String path, CancelToken cancel) async {
     try {
-      final result = await _dio.get<ResponseBody>(
-        path,
-        options: Options(responseType: ResponseType.stream),
-        cancelToken: cancel,
-      );
+      final result = await _read(path, cancel);
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in result.data!.stream) {
         if (bytes.length + chunk.length > 8 * 1024 * 1024) {
@@ -244,6 +260,37 @@ class FileApi {
     }
   }
 
+  Future<Response<ResponseBody>> _read(
+    String path,
+    CancelToken token, {
+    int offset = 0,
+  }) async {
+    Future<Response<ResponseBody>> get(Dio client, String url) =>
+        client.get<ResponseBody>(
+          url,
+          options: Options(
+            responseType: ResponseType.stream,
+            headers: {
+              'Accept-Encoding': 'identity',
+              if (offset > 0) 'Range': 'bytes=$offset-',
+            },
+            validateStatus: (code) =>
+                code == 200 ||
+                (offset > 0 && (code == 206 || code == 416)) ||
+                code == 302,
+          ),
+          cancelToken: token,
+        );
+    var result = await get(_dio, path);
+    for (var i = 0; result.statusCode == 302; i++) {
+      await result.data!.stream.drain<void>();
+      if (i >= 3) throw const ChatError('重定向次数过多', 400);
+      final next = storageUri(result.headers.value('location'));
+      result = await get(_storage, next.toString());
+    }
+    return result;
+  }
+
   Future<void> download(
     Attachment file,
     File target,
@@ -251,22 +298,48 @@ class FileApi {
     void Function(double) progress,
   ) async {
     try {
-      await _dio.download(
-        '/files/${file.id}/content',
-        target.path,
-        cancelToken: token,
-        options: Options(validateStatus: (code) => code == 200),
-        onReceiveProgress: (n, total) {
-          if (file.size > 0) progress((n / file.size).clamp(0, 1));
-        },
+      final path = '/files/${file.id}/content';
+      var offset = await target.exists() ? await target.length() : 0;
+      if (offset == file.size && offset > 0) return;
+      if (offset > file.size) offset = 0;
+      var result = await _read(path, token, offset: offset);
+      if (result.statusCode == 416) {
+        await result.data!.stream.drain<void>();
+        result = await _read(path, token);
+      }
+      if (result.statusCode == 206) {
+        final range = result.headers.value('content-range');
+        if (range != 'bytes $offset-${file.size - 1}/${file.size}') {
+          await result.data!.stream.listen(null).cancel();
+          throw const ChatError('续传文件范围不匹配', 409);
+        }
+      } else {
+        offset = 0;
+      }
+      final sink = target.openWrite(
+        mode: offset == 0 ? FileMode.write : FileMode.append,
       );
-      if (await target.length() != file.size) {
+      try {
+        await sink.addStream(
+          result.data!.stream.map((chunk) {
+            offset += chunk.length;
+            if (offset > file.size) throw const ChatError('文件大小不匹配', 409);
+            progress(offset / file.size);
+            return chunk;
+          }),
+        );
+      } finally {
+        await sink.close();
+      }
+      if (offset != file.size || await target.length() != file.size) {
         throw const ChatError('文件不完整，请重新下载');
       }
     } on DioException catch (e) {
       throw _failure(e);
     } on FileSystemException {
       throw const ChatError('无法写入本机文件，请检查可用空间', 400);
+    } on IOException {
+      throw const ChatError('下载中断，请重试');
     }
   }
 }

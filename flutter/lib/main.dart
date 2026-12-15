@@ -7,6 +7,7 @@ import 'application/desktop_window.dart';
 import 'data/device_store.dart';
 import 'features/conversations/workspace.dart';
 import 'features/login/login_page.dart';
+import 'features/update_dialog.dart';
 import 'ui/controls.dart';
 import 'ui/theme.dart';
 
@@ -83,18 +84,28 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
         key: ObjectKey(chat),
         scaffoldMessengerKey: messenger,
         title: 'TR Chat',
-        builder: DesktopWindow.wrap,
+        builder: (context, child) => chat == null
+            ? DesktopWindow.wrap(context, child)
+            : AccountTheme(chat, child: DesktopWindow.wrap(context, child)),
         debugShowCheckedModeBanner: false,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh', 'CN')],
         theme: const Palette(false).theme,
         darkTheme: const Palette(true).theme,
         themeMode: chat?.appearance.mode ?? ThemeMode.system,
-        home: chat != null
-            ? Workspace(chat, logout: session.signOut, onTheme: changeTheme)
-            : session.restoring
+        home: session.restoring
             ? const Scaffold(body: Busy())
-            : LoginPage(session),
+            : UpdateCheck(
+                proxy: session.network.proxy,
+                store: widget.store,
+                child: chat != null
+                    ? Workspace(
+                        chat,
+                        logout: session.signOut,
+                        onTheme: changeTheme,
+                      )
+                    : LoginPage(session),
+              ),
       );
     },
   );

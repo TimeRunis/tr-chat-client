@@ -94,12 +94,7 @@ class _GroupDialogState extends State<GroupDialog> {
             ),
           )
         else
-          PersonAvatar(
-            chat,
-            p,
-            onTap: () => Navigator.pop(context, (person: p, mention: false)),
-            onMention: () => Navigator.pop(context, (person: p, mention: true)),
-          ),
+          PersonAvatar(chat, p, onMention: () => Navigator.pop(context, p)),
         const SizedBox(width: 10),
         Expanded(
           child: Text(
@@ -248,15 +243,19 @@ class _GroupDialogState extends State<GroupDialog> {
                         }
                       },
               ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Badge(
-                  isLabelVisible: chat.groupsAwaitingReview.contains(t.room.id),
-                  child: const Icon(LucideIcons.userRoundPlus, size: 20),
+              PanelAnchor(
+                builder: (source) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Badge(
+                    isLabelVisible: chat.groupsAwaitingReview.contains(
+                      t.room.id,
+                    ),
+                    child: const Icon(LucideIcons.userRoundPlus, size: 20),
+                  ),
+                  title: const Text('入群审批', style: TextStyle(fontSize: 14)),
+                  trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                  onTap: () => showJoinRequests(source, chat, t),
                 ),
-                title: const Text('入群审批', style: TextStyle(fontSize: 14)),
-                trailing: const Icon(LucideIcons.chevronRight, size: 18),
-                onTap: () => showJoinRequests(context, chat, t),
               ),
             ],
             ListTile(

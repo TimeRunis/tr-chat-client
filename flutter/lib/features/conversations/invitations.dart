@@ -12,7 +12,7 @@ import '../groups/join_requests.dart';
 
 void showInbox(BuildContext context, ChatController chat) {
   chat.refreshInbox();
-  showDialog(context: context, builder: (_) => InvitationInbox(chat));
+  showPanel(context: context, builder: (_) => InvitationInbox(chat));
 }
 
 String applicationStatus(Invitation invitation, String me) =>
@@ -106,11 +106,13 @@ class _InvitationInboxState extends State<InvitationInbox> {
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextButton(
-            onPressed: chat.localOnly
-                ? null
-                : () => showJoinRequests(context, chat),
-            child: const Text('我的入群申请'),
+          PanelAnchor(
+            builder: (source) => TextButton(
+              onPressed: chat.localOnly
+                  ? null
+                  : () => showJoinRequests(source, chat),
+              child: const Text('我的入群申请'),
+            ),
           ),
           if (error != null) ErrorLine(error!),
           if (chat.inboxError != null)

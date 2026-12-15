@@ -17,6 +17,9 @@ class PlaybackStream {
     bool ignoreCertificate,
   ) : _source = source,
       _headers = headers,
+      _storage = networkClient(source, proxy: proxy)
+        ..autoUncompress = false
+        ..connectionTimeout = const Duration(seconds: 8),
       _client =
           networkClient(
               source,
@@ -29,7 +32,7 @@ class PlaybackStream {
   final HttpServer _server;
   final Uri _source;
   final Map<String, String> _headers;
-  final HttpClient _client;
+  final HttpClient _client, _storage;
   late final uri = Uri.http(
     '127.0.0.1:${_server.port}',
     '/${const Uuid().v4()}',
@@ -65,20 +68,31 @@ class PlaybackStream {
         response.statusCode = HttpStatus.notFound;
         return;
       }
-      final upstream = await _client.openUrl(request.method, _source);
-      upstream.followRedirects = false;
-      _headers.forEach(upstream.headers.set);
-      upstream.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       final range = request.headers.value(HttpHeaders.rangeHeader);
-      if (range != null) upstream.headers.set(HttpHeaders.rangeHeader, range);
       const timeout = Duration(seconds: 30);
-      final data = await upstream.close().timeout(
-        timeout,
-        onTimeout: () {
-          upstream.abort();
-          throw TimeoutException('视频连接超时');
-        },
-      );
+      var url = _source;
+      late HttpClientResponse data;
+      for (var hop = 0; ; hop++) {
+        final upstream = await (hop == 0 ? _client : _storage).openUrl(
+          request.method,
+          url,
+        );
+        upstream.followRedirects = false;
+        if (hop == 0) _headers.forEach(upstream.headers.set);
+        upstream.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        if (range != null) upstream.headers.set(HttpHeaders.rangeHeader, range);
+        data = await upstream.close().timeout(
+          timeout,
+          onTimeout: () {
+            upstream.abort();
+            throw TimeoutException('视频连接超时');
+          },
+        );
+        if (data.statusCode != 302) break;
+        await data.drain<void>();
+        if (hop >= 3) throw const HttpException('视频重定向次数过多');
+        url = storageUri(data.headers.value('location'));
+      }
       response.statusCode = data.statusCode;
       for (final field in [
         HttpHeaders.contentTypeHeader,
@@ -121,6 +135,7 @@ class PlaybackStream {
     if (_closed) return;
     _closed = true;
     _client.close(force: true);
+    _storage.close(force: true);
     unawaited(_server.close(force: true));
   }
 }

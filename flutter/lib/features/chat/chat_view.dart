@@ -9,6 +9,9 @@ import '../../application/windows_file_drop.dart';
 import '../../data/chat_api.dart';
 import '../../data/local_files.dart';
 import '../../ui/file_card.dart';
+import '../../ui/mention_button.dart';
+import '../../ui/message_scroll.dart';
+import '../../ui/motion.dart';
 import '../../ui/media_bubble.dart';
 import 'thumbnail.dart';
 import 'image_gallery.dart';
@@ -49,7 +52,12 @@ class ChatView extends StatefulWidget {
 }
 
 class _ChatViewState extends State<ChatView> {
-  final scroll = ScrollController(keepScrollOffset: false);
+  final _messages = MessageScroll();
+  ScrollController get scroll => _messages.controller;
+  int _dismissedThrough = 0;
+  bool _jumping = false;
+  String? _highlight;
+
   late final draft = TextEditingController(text: t.draft);
   final focus = FocusNode();
   bool picking = false;
@@ -99,7 +107,8 @@ class _ChatViewState extends State<ChatView> {
   void _scroll() {
     if (!scroll.hasClients) return;
     final p = scroll.position;
-    if (p.extentAfter < 100 &&
+    if (!_jumping &&
+        p.extentAfter < 100 &&
         t.hasOlder &&
         !t.busyOlder &&
         !t.loading &&
@@ -111,12 +120,61 @@ class _ChatViewState extends State<ChatView> {
     if (above) chat.markVisible(t, t.synced, false);
   }
 
+  Future<void> _jumpToMention(Message item) async {
+    if (_jumping) return;
+    setState(() => _jumping = true);
+    final duration = context.motion * .52;
+    bool valid() =>
+        mounted &&
+        chat.active == t &&
+        t.mentions.contains(item) &&
+        item.seq > _dismissedThrough;
+    int index() {
+      if (!valid()) return -1;
+      final items = t.messages;
+      final i = items.indexWhere((m) => m.id == item.id);
+      return i < 0 ? -1 : items.length + t.pending.length - i - 1;
+    }
+
+    try {
+      while (valid() && t.hasOlder && index() < 0) {
+        final before = t.showingLocal ? t.localOldest : t.oldest;
+        if (before == null || before <= item.seq) break;
+        await chat.load(t, older: true);
+        if (!valid() ||
+            t.error != null ||
+            before == (t.showingLocal ? t.localOldest : t.oldest)) {
+          break;
+        }
+      }
+      if (!valid()) return;
+      final found = await _messages.reveal(index, duration: duration);
+      if (!valid()) return;
+      if (!mounted) return;
+      if (!found) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('暂时无法定位这条消息')));
+        return;
+      }
+      setState(() {
+        _highlight = item.id;
+        _dismissedThrough = item.seq;
+      });
+    } finally {
+      if (mounted) setState(() => _jumping = false);
+    }
+  }
+
   void _bottom() {
     if (scroll.hasClients) {
+      if (context.motion == Duration.zero) {
+        scroll.jumpTo(0);
+        return;
+      }
       scroll.animateTo(
         0,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOut,
+        duration: context.motion * .44,
+        curve: Curves.easeOutCubic,
       );
     }
   }
@@ -133,11 +191,21 @@ class _ChatViewState extends State<ChatView> {
     return true;
   }
 
-  void _friend(Person p) {
-    if (chat.localOnly) return;
-    showDialog(
-      context: context,
-      builder: (_) => FriendDialog(chat, p, direct: !t.room.group),
+  void _friend(BuildContext source, Person p) =>
+      UserDetails.show(source, chat, p);
+
+  Widget _attachments() {
+    final contents = !tray || chat.localOnly
+        ? const SizedBox(width: double.infinity)
+        : Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: AttachmentTray(media: _media, file: _attach),
+          );
+    if (context.motion == Duration.zero) return contents;
+    return AnimatedSize(
+      duration: context.feedbackTime,
+      curve: Curves.easeOutCubic,
+      child: contents,
     );
   }
 
@@ -161,7 +229,7 @@ class _ChatViewState extends State<ChatView> {
     try {
       final paths = await LocalFiles.chooseFiles();
       if (paths.isEmpty || !mounted || !current()) return;
-      final original = await showDialog<bool>(
+      final original = await showPanel<bool>(
         context: context,
         builder: (_) => DesktopAttachments(recipient.room.title, paths),
       );
@@ -242,7 +310,7 @@ class _ChatViewState extends State<ChatView> {
       if (!mounted || file == null || !chat.repo.owns(t)) return;
       final image = file.category == FileCategory.image;
       var original = false;
-      final send = await showDialog<bool>(
+      final send = await showPanel<bool>(
         context: context,
         builder: (ctx) => PanelDialog(
           '发送附件',
@@ -303,17 +371,13 @@ class _ChatViewState extends State<ChatView> {
     }
   }
 
-  Future<void> _group() async {
-    final result = await showDialog<({Person person, bool mention})>(
-      context: context,
+  Future<void> _group(BuildContext source) async {
+    final result = await showPanel<Person>(
+      context: source,
       builder: (_) => GroupDialog(chat, t),
     );
     if (!mounted || result == null || chat.active != t) return;
-    if (result.mention) {
-      _mention(result.person);
-    } else {
-      _friend(result.person);
-    }
+    _mention(result);
   }
 
   void _mention(Person person, {TextRange? replace}) {
@@ -349,7 +413,7 @@ class _ChatViewState extends State<ChatView> {
       return;
     }
     picking = true;
-    final p = await showDialog<Person>(
+    final p = await showPanel<Person>(
       context: context,
       builder: (_) => MentionPicker(chat, t),
     );
@@ -394,112 +458,144 @@ class _ChatViewState extends State<ChatView> {
         hint: chat.localOnly ? null : '发一条消息，开始聊天',
       );
     }
-    return ListView.builder(
+    return CustomScrollView(
       controller: scroll,
       reverse: true,
-      padding: const EdgeInsets.fromLTRB(4, 14, 4, 24),
-      itemCount: count + (t.hasOlder ? 1 : 0),
-      itemBuilder: (context, index) {
-        final n = count - index - 1;
-        if (n < 0) {
-          return Center(
-            child: t.busyOlder
-                ? const Busy()
-                : TextButton(
-                    onPressed: () => chat.load(t, older: true),
-                    child: const Text('加载更早的消息'),
-                  ),
-          );
-        }
-        if (n >= items.length) {
-          final item = t.pending[n - items.length];
-          return MessageRow(
-            key: ValueKey(item.clientId),
-            mentions: mentions,
-            mine: true,
-            text: item.text,
-            name: chat.me.name,
-            time: item.time,
-            pending: item,
-            cancel: () => chat.cancelUpload(item),
-            retry: chat.localOnly ? null : () => chat.deliver(t, item),
-            discard: () => chat.discard(t, item),
-          );
-        }
-        final m = items[n];
-        final last = n > 0 ? items[n - 1] : null;
-        final day = last == null || !DateUtils.isSameDay(last.time, m.time);
-        final person = _sender(m);
-        if (m.recalled) {
-          final actor = m.recalledBy == chat.me.id
-              ? '你'
-              : m.recalledBy == m.sender
-              ? person.name
-              : t.members
-                        .where((p) => p.id == m.recalledBy)
-                        .firstOrNull
-                        ?.name ??
-                    '群管理员';
-          final who = m.recalledBy == m.sender
-              ? '一条'
-              : m.sender == chat.me.id
-              ? '你的'
-              : '${person.name}的';
-          return RecallNotice(
-            key: ValueKey(m.id),
-            text: '$actor撤回了$who消息',
-            time: m.time,
-            showDay: day,
-          );
-        }
-        return MessageRow(
-          key: ValueKey(m.id),
-          actions: MessageActions(chat, t, m),
-          editedAt: m.editedAt,
-          name: person.name,
-          file: m.file,
-          thumbnail: m.file != null && (m.file!.image || m.file!.video)
-              ? Thumbnail(
-                  chat,
-                  t,
-                  m.file!,
-                  key: ValueKey(m.file!.id),
-                  messageId: m.id,
-                )
-              : null,
-          open: () => openAttachment(
-            context,
-            chat,
-            t,
-            m.id,
-            m.file!,
-            showGrid: (gallery) {
-              Navigator.of(gallery).push(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      GroupFiles(chat, t, initialCategory: FileCategory.image),
-                ),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.only(top: 10, bottom: 20),
+          sliver: SliverList.builder(
+            key: _messages.rows,
+            itemCount: count + (t.hasOlder ? 1 : 0),
+            itemBuilder: (context, index) {
+              final n = count - index - 1;
+              if (n < 0) {
+                return Center(
+                  child: t.busyOlder
+                      ? const Busy()
+                      : TextButton(
+                          onPressed: () => chat.load(t, older: true),
+                          child: const Text('加载更早的消息'),
+                        ),
+                );
+              }
+              return Padding(
+                padding: const EdgeInsets.all(4),
+                child: _message(context, items, n, mentions),
               );
             },
           ),
-          mentions: mentions,
-          avatar: PersonAvatar(
-            chat,
-            person,
-            onTap: () => _friend(person),
-            onMention: () => _mention(person),
-          ),
-          mine: m.sender == chat.me.id,
-          text: m.text,
-          time: m.time,
-          showName:
-              day ||
-              last.recalled ||
-              last.sender != m.sender ||
-              m.time.difference(last.time).inMinutes > 5,
-          showDay: day,
-        );
+        ),
+      ],
+    );
+  }
+
+  Widget _message(
+    BuildContext context,
+    List<Message> items,
+    int n,
+    Mentions mentions,
+  ) {
+    if (n >= items.length) {
+      final item = t.pending[n - items.length];
+      return MessageRow(
+        key: ValueKey(item.clientId),
+        mentions: mentions,
+        mine: true,
+        text: item.text,
+        name: chat.me.name,
+        time: item.time,
+        pending: item,
+        cancel: () => chat.cancelUpload(item),
+        retry: chat.localOnly ? null : () => chat.deliver(t, item),
+        discard: () => chat.discard(t, item),
+      );
+    }
+    final m = items[n];
+    final last = n > 0 ? items[n - 1] : null;
+    final day = last == null || !DateUtils.isSameDay(last.time, m.time);
+    final person = _sender(m);
+    if (m.recalled) {
+      final actor = m.recalledBy == chat.me.id
+          ? '你'
+          : m.recalledBy == m.sender
+          ? person.name
+          : t.members.where((p) => p.id == m.recalledBy).firstOrNull?.name ??
+                '群管理员';
+      final who = m.recalledBy == m.sender
+          ? '一条'
+          : m.sender == chat.me.id
+          ? '你的'
+          : '${person.name}的';
+      return RecallNotice(
+        key: ValueKey(m.id),
+        text: '$actor撤回了$who消息',
+        time: m.time,
+        showDay: day,
+      );
+    }
+    final row = MessageRow(
+      key: ValueKey(m.id),
+      actions: MessageActions(chat, t, m),
+      editedAt: m.editedAt,
+      name: person.name,
+      file: m.file,
+      thumbnail: m.file != null && (m.file!.image || m.file!.video)
+          ? Thumbnail(
+              chat,
+              t,
+              m.file!,
+              key: ValueKey(m.file!.id),
+              messageId: m.id,
+            )
+          : null,
+      open: () => openAttachment(
+        context,
+        chat,
+        t,
+        m.id,
+        m.file!,
+        showGrid: (gallery) {
+          Navigator.of(gallery).push(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  GroupFiles(chat, t, initialCategory: FileCategory.image),
+            ),
+          );
+        },
+      ),
+      mentions: mentions,
+      avatar: PersonAvatar(chat, person, onMention: () => _mention(person)),
+      mine: m.sender == chat.me.id,
+      text: m.text,
+      time: m.time,
+      showName:
+          day ||
+          last.recalled ||
+          last.sender != m.sender ||
+          m.time.difference(last.time).inMinutes > 5,
+      showDay: day,
+    );
+    if (_highlight != m.id) return row;
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('mention-${m.id}'),
+      tween: Tween(begin: 1, end: 0),
+      duration: const Duration(milliseconds: 1500),
+      onEnd: () {
+        if (mounted && _highlight == m.id) {
+          setState(() => _highlight = null);
+        }
       },
+      child: row,
+      builder: (context, value, child) => DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          color: context.highlight.withValues(
+            alpha: .29 * (MediaQuery.disableAnimationsOf(context) ? 1 : value),
+          ),
+        ),
+        child: child,
+      ),
     );
   }
 
@@ -508,6 +604,9 @@ class _ChatViewState extends State<ChatView> {
     final ui = context.ui;
     final room = t.room;
     final seq = t.synced;
+    final reminders = t.mentions.items
+        .where((m) => m.seq > _dismissedThrough)
+        .toList();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || chat.active != t) return;
       chat.markVisible(
@@ -544,10 +643,16 @@ class _ChatViewState extends State<ChatView> {
                 else
                   const SizedBox(width: 14),
                 const SizedBox(width: 4),
-                InkWell(
-                  onTap: room.group ? _group : null,
-                  borderRadius: BorderRadius.circular(11),
-                  child: ChatAvatar.conversation(chat, room, size: 32),
+                PanelAnchor(
+                  builder: (source) => InkWell(
+                    onTap: room.group
+                        ? () => _group(source)
+                        : room.peer == null
+                        ? null
+                        : () => _friend(source, room.peer!),
+                    borderRadius: BorderRadius.circular(11),
+                    child: ChatAvatar.conversation(chat, room, size: 32),
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -571,8 +676,21 @@ class _ChatViewState extends State<ChatView> {
                 if (room.group) ...[
                   if (t.members.isNotEmpty)
                     Text('${t.members.length} 人', style: ui.caption),
-                  ToolButton(LucideIcons.usersRound, '群聊信息', _group),
-                ],
+                  PanelAnchor(
+                    builder: (source) => ToolButton(
+                      LucideIcons.usersRound,
+                      '群聊信息',
+                      () => _group(source),
+                    ),
+                  ),
+                ] else if (room.peer != null)
+                  PanelAnchor(
+                    builder: (source) => ToolButton(
+                      LucideIcons.contact,
+                      '用户详情',
+                      () => _friend(source, room.peer!),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -599,8 +717,33 @@ class _ChatViewState extends State<ChatView> {
                                 children: [
                                   Listener(
                                     onPointerDown: (_) => _closeTray(),
-                                    child: _list(),
+                                    child: LayoutBuilder(
+                                      builder: (context, bounds) =>
+                                          MessageViewport(
+                                            bounds.biggest,
+                                            child: _list(),
+                                          ),
+                                    ),
                                   ),
+                                  if (reminders.isNotEmpty)
+                                    Positioned(
+                                      top: 16,
+                                      right: 0,
+                                      child: MentionButton(
+                                        count: reminders.length,
+                                        loading: _jumping,
+                                        jump:
+                                            _jumping || t.loading || t.busyOlder
+                                            ? null
+                                            : () => _jumpToMention(
+                                                reminders.first,
+                                              ),
+                                        close: () => setState(
+                                          () => _dismissedThrough =
+                                              reminders.last.seq,
+                                        ),
+                                      ),
+                                    ),
                                   if (away)
                                     Positioned(
                                       bottom: 12,
@@ -634,22 +777,7 @@ class _ChatViewState extends State<ChatView> {
                                       !Platform.isAndroid && !Platform.isIOS,
                                 ),
                               ),
-                            if (!windows)
-                              AnimatedSize(
-                                duration: const Duration(milliseconds: 180),
-                                curve: Curves.easeOut,
-                                child: !tray || chat.localOnly
-                                    ? const SizedBox(width: double.infinity)
-                                    : Padding(
-                                        padding: const EdgeInsets.only(
-                                          bottom: 14,
-                                        ),
-                                        child: AttachmentTray(
-                                          media: _media,
-                                          file: _attach,
-                                        ),
-                                      ),
-                              ),
+                            if (!windows) _attachments(),
                           ],
                         ),
                       ),

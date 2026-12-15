@@ -2,15 +2,58 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../application/chat_controller.dart';
+import '../../ui/chat_colors.dart';
+import '../../ui/motion.dart';
 import '../../domain/alerts.dart';
 import '../../domain/timeline.dart';
-import '../../ui/chat_colors.dart';
 import '../../ui/controls.dart';
 import '../../ui/theme.dart';
 import '../../ui/conversation_transition.dart';
 import '../chat/chat_view.dart';
 import 'new_conversation.dart';
 import 'sidebar.dart';
+
+/// Wrap the navigator so pushed settings pages and dialogs inherit the account's colors.
+class AccountTheme extends StatelessWidget {
+  const AccountTheme(this.chat, {super.key, required this.child});
+  final ChatController chat;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([chat.appearance, chat.performance]),
+    child: child,
+    builder: (context, content) {
+      final colors = chat.appearance.colors;
+      final media = MediaQuery.of(context);
+      final disabled = media.disableAnimations || !chat.performance.animations;
+      final duration = disabled
+          ? Duration.zero
+          : Duration(milliseconds: chat.performance.durationMs);
+      final pages = AppPageTransitions(duration);
+      return ChatColors(
+        values: colors,
+        child: MediaQuery(
+          data: media.copyWith(disableAnimations: disabled),
+          child: MotionScope(
+            duration: duration,
+            child: Theme(
+              data: chatTheme(Theme.of(context), colors).copyWith(
+                pageTransitionsTheme: PageTransitionsTheme(
+                  builders: {
+                    for (final platform in TargetPlatform.values)
+                      platform: pages,
+                  },
+                ),
+              ),
+              child: content!,
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
 
 class Workspace extends StatefulWidget {
   const Workspace(
@@ -29,6 +72,7 @@ class Workspace extends StatefulWidget {
 class _WorkspaceState extends State<Workspace> {
   final phone = GlobalKey<NavigatorState>();
   final panes = GlobalKey();
+  final detail = GlobalKey();
   MessageAlert? _shownAlert;
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _banner;
   ({Timeline timeline, Rect origin, bool wide})? flight;
@@ -42,8 +86,8 @@ class _WorkspaceState extends State<Workspace> {
     super.dispose();
   }
 
-  void _create() =>
-      showDialog(context: context, builder: (_) => NewConversation(chat));
+  void _create(BuildContext source) =>
+      showPanel(context: source, builder: (_) => NewConversation(chat));
   Future<void> _logout() async {
     if (await confirm(
           context,
@@ -59,39 +103,6 @@ class _WorkspaceState extends State<Workspace> {
   void _toggle() => setState(() => collapsed = !collapsed);
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: chat.appearance,
-    builder: (context, child) {
-      final colors = chat.appearance.colors;
-      final color = colors[ChatColor.accent.key(context.ui.dark)];
-      final theme = Theme.of(context);
-      final accent = color == null ? context.ui.ink : Color(color);
-      return ChatColors(
-        values: colors,
-        child: Theme(
-          data: theme.copyWith(
-            colorScheme: theme.colorScheme.copyWith(
-              primary: accent,
-              onPrimary: readableOn(accent),
-            ),
-            filledButtonTheme: color == null
-                ? theme.filledButtonTheme
-                : FilledButtonThemeData(
-                    style: theme.filledButtonTheme.style?.merge(
-                      FilledButton.styleFrom(
-                        backgroundColor: accent,
-                        foregroundColor: readableOn(accent),
-                      ),
-                    ),
-                  ),
-          ),
-          child: child!,
-        ),
-      );
-    },
-    child: _content(),
-  );
-
-  Widget _content() => ListenableBuilder(
     listenable: chat,
     builder: (context, child) {
       final openId = chat.alerts.takeOpen();
@@ -165,17 +176,18 @@ class _WorkspaceState extends State<Workspace> {
       final sidebar = Sidebar(
         chat,
         create: _create,
-        logout: _logout,
+        openAccount: () =>
+            AccountDrawer.show(context, chat, _logout, widget.onTheme),
         collapse: wide ? _toggle : null,
         onOpen: (t, rect) {
           if (!MediaQuery.disableAnimationsOf(context) && chat.active != t) {
-            final box = panes.currentContext!.findRenderObject()! as RenderBox;
+            final box =
+                (wide ? detail : panes).currentContext!.findRenderObject()!
+                    as RenderBox;
             flight = (
               timeline: t,
               wide: wide,
-              origin: rect.shift(
-                -box.localToGlobal(Offset(wide ? sidebarWidth + 1 : 0, 0)),
-              ),
+              origin: rect.shift(-box.localToGlobal(Offset.zero)),
             );
           }
           chat.select(t.room.id);
@@ -183,7 +195,6 @@ class _WorkspaceState extends State<Workspace> {
         query: query,
         filter: filter,
         onFilter: (v) => setState(() => filter = v),
-        onTheme: widget.onTheme,
       );
       final conversation = active == null
           ? null
@@ -264,10 +275,13 @@ class _WorkspaceState extends State<Workspace> {
                     : ClipRect(
                         child: Row(
                           children: [
-                            if (showList)
-                              SizedBox(width: sidebarWidth, child: sidebar),
-                            if (showList) const VerticalDivider(width: 1),
+                            SlidingSidebar(
+                              open: showList,
+                              width: sidebarWidth,
+                              child: sidebar,
+                            ),
                             Expanded(
+                              key: detail,
                               child: conversation != null
                                   ? SplitConversation(
                                       key: ObjectKey(active),
@@ -295,13 +309,19 @@ class _WorkspaceState extends State<Workspace> {
                                               : '从左侧选择会话，或发起新的聊天',
                                           action: chat.localOnly
                                               ? null
-                                              : FilledButton.icon(
-                                                  onPressed: _create,
-                                                  icon: const Icon(
-                                                    LucideIcons.squarePen,
-                                                    size: 17,
-                                                  ),
-                                                  label: const Text('新建会话'),
+                                              : PanelAnchor(
+                                                  builder: (source) =>
+                                                      FilledButton.icon(
+                                                        onPressed: () =>
+                                                            _create(source),
+                                                        icon: const Icon(
+                                                          LucideIcons.squarePen,
+                                                          size: 17,
+                                                        ),
+                                                        label: const Text(
+                                                          '新建会话',
+                                                        ),
+                                                      ),
                                                 ),
                                         ),
                                       ],

@@ -10,6 +10,7 @@ import '../domain/models.dart';
 import 'chat_api.dart';
 import 'image_upload.dart';
 import 'local_thumbnail.dart';
+import 'media_info.dart';
 
 extension PendingMedia on PendingFile {
   FileCategory get category =>
@@ -87,11 +88,20 @@ class LocalFiles {
       await release(path);
       throw const ChatError('不能发送空文件', 400);
     }
-    return PendingFile(path, p.basename(path), size, ChatApi.newId());
+    final info = await inspectMedia(File(path), p.basename(path));
+    return PendingFile(
+      path,
+      p.basename(path),
+      size,
+      ChatApi.newId(),
+      mime: info.mime,
+      isAnimated: info.animated,
+    );
   }
 
   static const _images = {
     '.png',
+    '.apng',
     '.jpg',
     '.jpeg',
     '.webp',
@@ -134,7 +144,10 @@ class LocalFiles {
     final suffix = isVideo(name) ? p.extension(name).toLowerCase() : '';
     final target = File(p.join(dir.path, '${ChatApi.newId()}$suffix'));
     try {
-      if (compress) {
+      final info = await inspectMedia(source, name);
+      // Some native PNG decoders expose only the default APNG frame.
+      final convert = compress && !(info.mime == 'image/png' && info.animated);
+      if (convert) {
         await target.writeAsBytes(await compressedWebP(source), flush: true);
         name = p.setExtension(name, '.webp');
       } else {
@@ -148,6 +161,10 @@ class LocalFiles {
         size,
         ChatApi.newId(),
         mediaType: mediaType,
+        mime: convert ? 'image/webp' : info.mime,
+        isAnimated: convert
+            ? (await inspectMedia(target, name)).animated
+            : info.animated,
       );
       upload.thumbnail = thumbnail;
       await upload.loadThumbnail();

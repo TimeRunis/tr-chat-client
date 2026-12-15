@@ -233,77 +233,88 @@ void main() {
     ]);
   });
 
-  test(
-    'multipart, 202 poll, file binding, thumbnail and authenticated download',
-    () async {
-      final picked = await pick();
-      String? client;
-      mock((r) async {
-        if (r.uri.path.endsWith('/files')) {
-          expect(r.headers.contentType!.mimeType, 'multipart/form-data');
-          final body = await utf8.decoder.bind(r).join();
-          expect(body, contains('name="membershipId"\r\n\r\na'));
-          expect(
-            body,
-            contains('name="clientUploadId"\r\n\r\n${picked.uploadId}'),
-          );
-          expect(body, contains('name="file"; filename="海边.mp4"'));
-          expect(body, contains('hello'));
-          client = t.pending.single.clientId;
+  test('proxy upload, 202 offset, file binding, thumbnail and authenticated download', () async {
+    final picked = await pick();
+    String? client;
+    mock((r) async {
+      if (r.uri.path.endsWith('/uploads')) {
+        expect(await read(r), {
+          'membershipId': 'a',
+          'name': picked.name,
+          'mediaType': 'video/mp4',
+          'size': '5',
+          'clientUploadId': picked.uploadId,
+          'isAnimated': false,
+        });
+        client = t.pending.single.clientId;
+        return {
+          'state': 'uploading',
+          'method': 'PUT',
+          'transferMode': 'proxy',
+          'chunkSize': '3',
+          'offset': '0',
+          'uploadUrl':
+              '/api/v1/conversations/1/uploads/${picked.uploadId}/content/task',
+        };
+      }
+      if (r.method == 'PUT') {
+        final body = await utf8.decoder.bind(r).join();
+        if (body == 'hel') {
+          expect(r.headers.contentLength, 3);
+          expect(r.headers.value('Content-Range'), 'bytes 0-2/5');
           r.response.statusCode = 202;
-          r.response.headers.set('Retry-After', '0');
-          return {'state': 'uploading', 'fileId': '42'};
+          return {'offset': '3'};
         }
-        if (r.uri.path.contains('/uploads/')) {
-          expect(r.uri.queryParameters, {'membershipId': 'a'});
-          return {...attachment.toJson(), 'state': 'ready'};
-        }
-        if (r.uri.path.endsWith('/messages')) {
-          expect(await read(r), {
-            'membershipId': 'a',
-            'clientMessageId': client,
-            'fileId': '42',
-            'type': 'file',
-          });
-          return {
-            'messageId': '11',
-            'conversationId': '1',
-            'senderId': me.id,
-            'clientMessageId': client,
-            'seq': '1',
-            'createdAt': DateTime.now().toIso8601String(),
-            'text': null,
-            'type': 'file',
-            'file': attachment.toJson(),
-          };
-        }
-        r.response.add(
-          utf8.encode(r.uri.path.endsWith('thumbnail') ? 'thumb' : 'hello'),
-        );
-        return null;
-      });
-      t.draft = '保留草稿';
-      await chat.sendFile(t, picked);
-      expect(t.pending, isEmpty);
-      expect(t.draft, '保留草稿');
-      expect(t.messages.single.preview, '[视频]');
-      expect(chat.repo.outbox.items, isEmpty);
-      expect(
-        await chat.thumbnail(t, attachment, CancelToken()),
-        utf8.encode('thumb'),
+        expect(body, 'lo');
+        expect(r.headers.value('Content-Range'), 'bytes 3-4/5');
+        return {...attachment.toJson(), 'state': 'ready'};
+      }
+      if (r.uri.path.endsWith('/messages')) {
+        expect(await read(r), {
+          'membershipId': 'a',
+          'clientMessageId': client,
+          'fileId': '42',
+          'type': 'file',
+        });
+        return {
+          'messageId': '11',
+          'conversationId': '1',
+          'senderId': me.id,
+          'clientMessageId': client,
+          'seq': '1',
+          'createdAt': DateTime.now().toIso8601String(),
+          'text': null,
+          'type': 'file',
+          'file': attachment.toJson(),
+        };
+      }
+      r.response.add(
+        utf8.encode(r.uri.path.endsWith('thumbnail') ? 'thumb' : 'hello'),
       );
-      final target = File('${temp.path}/test.mp4');
-      await chat.download(t, attachment, target, CancelToken(), (_) {});
-      expect(await target.readAsString(), 'hello');
-      expect(calls, [
-        'POST /conversations/1/files',
-        'GET /conversations/1/uploads/${picked.uploadId}',
-        'POST /conversations/1/messages',
-        'GET /files/42/thumbnail',
-        'GET /files/42/content',
-      ]);
-    },
-  );
+      return null;
+    });
+    t.draft = '保留草稿';
+    await chat.sendFile(t, picked);
+    expect(t.pending, isEmpty);
+    expect(t.draft, '保留草稿');
+    expect(t.messages.single.preview, '[视频]');
+    expect(chat.repo.outbox.items, isEmpty);
+    expect(
+      await chat.thumbnail(t, attachment, CancelToken()),
+      utf8.encode('thumb'),
+    );
+    final target = File('${temp.path}/test.mp4');
+    await chat.download(t, attachment, target, CancelToken(), (_) {});
+    expect(await target.readAsString(), 'hello');
+    expect(calls, [
+      'POST /conversations/1/uploads',
+      'PUT /conversations/1/uploads/${picked.uploadId}/content/task',
+      'PUT /conversations/1/uploads/${picked.uploadId}/content/task',
+      'POST /conversations/1/messages',
+      'GET /files/42/thumbnail',
+      'GET /files/42/content',
+    ]);
+  });
   test(
     'a restored upload checks the original id before resending a bound message',
     () async {
@@ -320,7 +331,10 @@ void main() {
       chat.repo.outbox.items[restored.clientId] = restored;
       t.pending.add(restored);
       mock((r) async {
-        if (r.method == 'GET') return {'fileId': '42', 'state': 'bound'};
+        if (r.uri.path.endsWith('/uploads')) {
+          expect((await read(r))['clientUploadId'], picked.uploadId);
+          return {'fileId': '42', 'state': 'bound'};
+        }
         expect((await read(r))['clientMessageId'], 'original');
         return {
           'messageId': '11',
@@ -335,7 +349,7 @@ void main() {
       await chat.deliver(t, restored);
       expect(t.pending, isEmpty);
       expect(calls, [
-        'GET /conversations/1/uploads/${picked.uploadId}',
+        'POST /conversations/1/uploads',
         'POST /conversations/1/messages',
       ]);
     },
@@ -353,10 +367,7 @@ void main() {
     });
     await chat.sendFile(t, picked);
     expect(t.pending.single.state, Delivery.failed);
-    expect(calls, [
-      'GET /conversations/1/uploads/${picked.uploadId}',
-      'GET /conversations',
-    ]);
+    expect(calls, ['POST /conversations/1/uploads', 'GET /conversations']);
   });
   test('quota, unavailable thumbnail and unsafe download filenames', () async {
     mock((r) async {
@@ -387,6 +398,6 @@ void main() {
     chat.uploads.cancel(t.pending.single);
     await task;
     expect(t.pending.single.state, Delivery.failed);
-    expect(calls, ['POST /conversations/1/files']);
+    expect(calls, ['POST /conversations/1/uploads']);
   });
 }

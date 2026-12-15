@@ -11,25 +11,27 @@ class HistorySetting extends StatelessWidget {
   final HistoryPolicy policy;
   final ValueChanged<HistoryPolicy>? change;
   @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    enabled: change != null,
-    title: const Text('新成员可见历史', style: TextStyle(fontSize: 14)),
-    subtitle: Text(switch (policy.mode) {
-      'none' => '仅入群后消息',
-      'last' => '最近 ${policy.count} 条',
-      _ => '全部历史',
-    }, style: context.ui.caption),
-    trailing: const Icon(LucideIcons.chevronRight, size: 18),
-    onTap: () async {
-      final value = await showDialog<HistoryPolicy>(
-        context: context,
-        builder: (_) => _HistoryDialog(policy),
-      );
-      if (context.mounted && value != null && value != policy) {
-        change?.call(value);
-      }
-    },
+  Widget build(BuildContext context) => PanelAnchor(
+    builder: (source) => ListTile(
+      contentPadding: EdgeInsets.zero,
+      enabled: change != null,
+      title: const Text('新成员可见历史', style: TextStyle(fontSize: 14)),
+      subtitle: Text(switch (policy.mode) {
+        'none' => '仅入群后消息',
+        'last' => '最近 ${policy.count} 条',
+        _ => '全部历史',
+      }, style: context.ui.caption),
+      trailing: const Icon(LucideIcons.chevronRight, size: 18),
+      onTap: () async {
+        final value = await showPanel<HistoryPolicy>(
+          context: source,
+          builder: (_) => _HistoryDialog(policy),
+        );
+        if (context.mounted && value != null && value != policy) {
+          change?.call(value);
+        }
+      },
+    ),
   );
 }
 

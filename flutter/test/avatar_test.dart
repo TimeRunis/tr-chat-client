@@ -14,8 +14,40 @@ import 'package:tr_chat/domain/models.dart';
 import 'support/fixtures.dart';
 
 void main() {
+  Future<Json> plan(
+    HttpRequest request,
+    List<int> bytes, {
+    String? membership,
+  }) async {
+    final body = jsonDecode(await utf8.decoder.bind(request).join());
+    expect(body, {
+      'membershipId': ?membership,
+      'clientUploadId': isA<String>(),
+      'mediaType': 'image/webp',
+      'size': '${bytes.length}',
+    });
+    return {
+      'state': 'uploading',
+      'transferMode': 'proxy',
+      'chunkSize': '10485760',
+      'offset': '0',
+      'method': 'PUT',
+      'uploadUrl':
+          '${request.uri.path.substring(5)}/${body['clientUploadId']}/content/ticket',
+    };
+  }
+
+  Future<void> checkBytes(HttpRequest r, List<int> bytes) async {
+    expect(r.headers.contentLength, bytes.length);
+    expect(
+      r.headers.value('content-range'),
+      'bytes 0-${bytes.length - 1}/${bytes.length}',
+    );
+    expect(await r.expand((c) => c).toList(), bytes);
+  }
+
   test(
-    'group photo uses member multipart, versioned download and query deletion',
+    'group photo uses member upload, versioned download and query deletion',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final root = await Directory.systemTemp.createTemp('tr-group-avatar-');
@@ -44,7 +76,7 @@ void main() {
       );
       final bytes = await compressedWebP(source, avatar: true);
       final calls = <String>[];
-      final forms = <String>[];
+
       final auth = <String?>[];
       server.listen((req) async {
         final response = req.response;
@@ -54,21 +86,13 @@ void main() {
           response.headers.contentType = ContentType('image', 'jpeg');
           response.add(await source.readAsBytes());
         } else {
-          if (req.method == 'PUT') {
-            final boundary = req.headers.contentType!.parameters['boundary']!;
-            final body = latin1.decode(
-              await req.expand((chunk) => chunk).toList(),
-            );
-            forms.addAll(
-              body
-                  .split('--$boundary')
-                  .where((part) => part.contains('content-disposition:')),
-            );
-          }
+          if (req.method == 'PUT') await checkBytes(req, bytes);
           response.headers.contentType = ContentType.json;
           response.write(
             jsonEncode({
-              'data': {...data, if (req.method == 'PUT') 'avatarUrl': url},
+              'data': req.method == 'POST'
+                  ? await plan(req, bytes, membership: 'my-membership')
+                  : {...data, if (req.method == 'PUT') 'avatarUrl': url},
             }),
           );
         }
@@ -78,14 +102,6 @@ void main() {
       expect(t.room.avatarUrl, url);
       expect(t.room.unread, 1);
       expect(t.messages, isEmpty);
-      expect(forms, hasLength(2));
-      expect(
-        forms.first,
-        contains('name="membershipId"\r\n\r\nmy-membership\r\n'),
-      );
-      expect(forms.last, contains('name="file"; filename="avatar.webp"'));
-      expect(forms.last, contains('image/webp'));
-      expect(forms.last, endsWith('${latin1.decode(bytes)}\r\n'));
       final photo = await chat.avatar(url);
       expect(photo, await source.readAsBytes());
       final local = AttachmentCache.forCleanup(root);
@@ -115,7 +131,8 @@ void main() {
       expect((await cache.usage())[CacheKind.image], photo.length);
       expect(auth, everyElement('Bearer test-token'));
       expect(calls, [
-        'PUT /chat/api/v1/conversations/1/avatar',
+        'POST /chat/api/v1/conversations/1/avatar/uploads',
+        startsWith('PUT /chat/api/v1/conversations/1/avatar/uploads/'),
         'GET /chat/api/v1/conversations/1/avatar?v=43',
         'DELETE /chat/api/v1/conversations/1/avatar?membershipId=my-membership',
       ]);
@@ -153,7 +170,7 @@ void main() {
       throwsA(isA<ChatError>()),
     );
   });
-  test('avatar uses authenticated same-origin versioned URL, multipart PUT, DELETE and disk cache', () async {
+  test('avatar uses authenticated same-origin versioned URL, chunked PUT, DELETE and disk cache', () async {
     final root = await Directory.systemTemp.createTemp('tr-avatar-');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final api = ChatApi(
@@ -187,21 +204,7 @@ void main() {
         response.headers.contentType = ContentType('image', 'jpeg');
         response.add(await src.readAsBytes());
       } else {
-        if (request.method == 'PUT') {
-          expect(request.headers.contentType?.mimeType, 'multipart/form-data');
-          final boundary = request.headers.contentType!.parameters['boundary']!;
-          final body = latin1.decode(await request.expand((c) => c).toList());
-          final parts = body.split('--$boundary');
-          expect(parts.length, 3);
-          final part = parts[1];
-          final headers = part.substring(0, part.indexOf('\r\n\r\n'));
-          expect(headers, contains('name="file"'));
-          expect(headers.toLowerCase(), contains('content-type: image/webp'));
-          expect(
-            part.substring(headers.length + 4),
-            '${latin1.decode(bytes)}\r\n',
-          );
-        }
+        if (request.method == 'PUT') await checkBytes(request, bytes);
         response.headers.contentType = ContentType.json;
         if (fail) {
           response.statusCode = 413;
@@ -209,10 +212,12 @@ void main() {
         } else {
           response.write(
             jsonEncode({
-              'data': {
-                ...me.toJson(),
-                if (request.method == 'PUT') 'avatarUrl': url,
-              },
+              'data': request.method == 'POST'
+                  ? await plan(request, bytes)
+                  : {
+                      ...me.toJson(),
+                      if (request.method == 'PUT') 'avatarUrl': url,
+                    },
             }),
           );
         }
@@ -247,9 +252,10 @@ void main() {
     expect(chat.me.avatarUrl, isNull);
     expect(cache.workspace.profile(me.id)!.avatarUrl, isNull);
     expect(calls, [
-      'PUT /chat/api/v1/users/me/avatar',
+      'POST /chat/api/v1/users/me/avatar/uploads',
+      startsWith('PUT /chat/api/v1/users/me/avatar/uploads/'),
       'GET /chat/api/v1/users/1/avatar?v=42',
-      'PUT /chat/api/v1/users/me/avatar',
+      'POST /chat/api/v1/users/me/avatar/uploads',
       'DELETE /chat/api/v1/users/me/avatar',
     ]);
     expect((await cache.usage())[CacheKind.image], await src.length());
