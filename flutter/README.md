@@ -63,7 +63,7 @@ fvm flutter build windows --release
 
 ### iOS
 
-最低支持 iOS 16。[iOS 工作流](../.github/workflows/ios.yml)仅支持手动触发。在 macOS 上完成静态分析、测试、无签名构建和版本校验，产物 `Runner-unsigned.zip` 保留 7 天。真机安装与商店发布需要 Apple 签名和描述文件。
+最低支持 iOS 16。[iOS 工作流](../.github/workflows/ios.yml)仅支持手动触发。无签名产物 `tr-chat-ios-mobile-unsigned.ipa` 或 `tr-chat-ios-tablet-unsigned.ipa` 保留 7 天。真机安装与商店发布需要 Apple 签名和描述文件。
 
 ## 发布更新
 
@@ -71,6 +71,7 @@ fvm flutter build windows --release
 
 - Android 使用通用正式 APK，平板包文件名需包含 `tablet`。
 - Windows 安装包格式为 EXE 或 MSI，文件名需包含 `setup` 或 `installer`。
+- iOS 仅提供 GitHub 发布页链接。
 
 客户端按 GitHub 提供的文件大小和 SHA-256 校验安装包。缺少可校验的安装包时，更新入口指向发布页。
 

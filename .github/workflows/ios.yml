@@ -46,26 +46,37 @@ jobs:
         run: |
           flutter build ios --release --no-codesign --no-pub --dart-define="TR_CHAT_DEVICE_TYPE=$DEVICE_TYPE"
           test -x build/ios/iphoneos/Runner.app/Runner
-      - name: Verify bundle version and archive
+      - name: Package and verify unsigned IPA
+        env:
+          DEVICE_TYPE: ${{ inputs.device_type }}
         run: |
+          cd build/ios
+          mkdir Payload
+          ditto iphoneos/Runner.app Payload/Runner.app
+          export IPA="tr-chat-ios-$DEVICE_TYPE-unsigned.ipa"
+          zip -qry "$IPA" Payload
           python3 - <<'PY'
-          import pathlib, plistlib, re
+          import os, pathlib, plistlib, re, zipfile
 
-          spec = pathlib.Path("pubspec.yaml").read_text(encoding="utf-8")
+          spec = pathlib.Path("../../pubspec.yaml").read_text(encoding="utf-8")
           version = re.search(r"""^version:[ \t]*['"]?(\d+\.\d+\.\d+)\+(\d+)['"]?[ \t]*(?:#.*)?$""", spec, re.M)
           if not version:
               raise SystemExit("Expected a numeric iOS version and build number in pubspec.yaml")
-          with open("build/ios/iphoneos/Runner.app/Info.plist", "rb") as f:
-              info = plistlib.load(f)
+          with zipfile.ZipFile(os.environ["IPA"]) as ipa:
+              root = "Payload/Runner.app/"
+              if ipa.testzip() or root + "embedded.mobileprovision" in ipa.namelist():
+                  raise SystemExit("Invalid unsigned IPA")
+              info = plistlib.loads(ipa.read(root + "Info.plist"))
+              binary = ipa.getinfo(root + info["CFBundleExecutable"])
+              if not binary.file_size or not (binary.external_attr >> 16) & 0o111:
+                  raise SystemExit("Missing or non-executable app binary")
           actual = info.get("CFBundleShortVersionString"), info.get("CFBundleVersion")
           if actual != version.groups():
               raise SystemExit(f"Runner.app version {actual} differs from pubspec.yaml {version.groups()}")
           PY
-          ditto -c -k --keepParent build/ios/iphoneos/Runner.app build/ios/Runner-unsigned.zip
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tr-chat-ios-${{ inputs.device_type }}-unsigned
-          path: flutter/build/ios/Runner-unsigned.zip
+          path: flutter/build/ios/tr-chat-ios-${{ inputs.device_type }}-unsigned.ipa
+          archive: false
           if-no-files-found: error
           retention-days: 7
-          compression-level: 0
