@@ -97,13 +97,21 @@ class _Accounts extends Fake implements AccountCaches {
 }
 
 void main() {
-  test('recent media uses file dates before paging, ignoring rescan order', () {
-    final android = MediaLibrary.recentOrder(android: true).childMap();
-    expect(android['orderBy'], [
-      {'column': 'date_modified', 'isAsc': false},
-      {'column': 'datetaken', 'isAsc': false},
-      {'column': '_id', 'isAsc': false},
-    ]);
+  test(
+    'Android recent media uses file dates before paging, ignoring rescan order',
+    () {
+      final android = MediaLibrary.recentOrder(android: true).childMap();
+      expect(android['orderBy'], [
+        {'column': 'date_modified', 'isAsc': false},
+        {'column': 'datetaken', 'isAsc': false},
+        {'column': '_id', 'isAsc': false},
+      ]);
+    },
+    // photo_manager rejects MediaStore.dateTaken on Apple hosts.
+    skip: Platform.isMacOS || Platform.isIOS,
+  );
+
+  test('iOS recent media sorts by creation date and requests titles', () {
     final ios = MediaLibrary.recentOrder(android: false).childMap();
     expect(ios['orderBy'], [
       {'column': 'creationDate', 'isAsc': false},
