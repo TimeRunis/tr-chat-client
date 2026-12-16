@@ -10,6 +10,7 @@ import '../../ui/file_card.dart';
 import '../../ui/fast_scroll_view.dart';
 import '../../ui/media_tile.dart';
 import '../../ui/theme.dart';
+import '../chat/forward_message.dart';
 import '../chat/image_gallery.dart';
 import '../chat/thumbnail.dart';
 import '../conversations/time_label.dart';
@@ -41,7 +42,7 @@ class _GroupFilesState extends State<GroupFiles> {
   ChatController get chat => widget.chat;
   bool get local => chat.localOnly || !timeline.room.group;
   late bool lastLocal = local;
-  late int recallCount;
+  late int fileRevision;
   Timeline get timeline => widget.timeline;
   _FileList get current => lists.putIfAbsent(category, _FileList.new);
   bool get media =>
@@ -51,7 +52,7 @@ class _GroupFilesState extends State<GroupFiles> {
   void initState() {
     super.initState();
     lastLocal = local;
-    recallCount = timeline.recallCount;
+    fileRevision = timeline.fileRevision;
     chat.addListener(check);
     load();
   }
@@ -69,11 +70,14 @@ class _GroupFilesState extends State<GroupFiles> {
       lastLocal = local;
       lists.clear();
       load();
-    } else if (recallCount != timeline.recallCount) {
-      recallCount = timeline.recallCount;
+    } else if (fileRevision != timeline.fileRevision) {
+      fileRevision = timeline.fileRevision;
       setState(() {
         for (final list in lists.values) {
           list.items.removeWhere((item) => timeline.isRecalled(item.messageId));
+          for (var i = 0; i < list.items.length; i++) {
+            list.items[i] = timeline.latestFile(list.items[i]);
+          }
         }
       });
       if (current.items.isEmpty && current.cursor != null) load();
@@ -127,10 +131,19 @@ class _GroupFilesState extends State<GroupFiles> {
     },
   );
 
+  Widget forwardable(GroupFile item, Widget child) {
+    void forward() => showForwardMessage(context, chat, timeline, item);
+    return GestureDetector(
+      key: ValueKey(item.messageId),
+      onLongPress: forward,
+      onSecondaryTap: forward,
+      child: child,
+    );
+  }
+
   Widget row(GroupFile item) {
     final file = item.file;
     return ListTile(
-      key: ValueKey(item.messageId),
       onTap: () => open(item),
       leading: Container(
         width: 52,
@@ -170,7 +183,11 @@ class _GroupFilesState extends State<GroupFiles> {
         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ),
       subtitle: Text(
-        '${item.senderName} · ${readableSize(file.size)}',
+        [
+          if (file.isInvalid) '附件已失效',
+          item.senderName,
+          readableSize(file.size),
+        ].join(' · '),
         style: context.ui.caption,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -213,25 +230,28 @@ class _GroupFilesState extends State<GroupFiles> {
                         builder: (_, i) {
                           final item = list.items[i];
                           final file = item.file;
-                          return MediaTile(
-                            key: ValueKey(item.messageId),
-                            preview: Thumbnail(
-                              chat,
-                              timeline,
-                              file,
-                              compact: true,
-                              messageId: item.messageId,
+                          return forwardable(
+                            item,
+                            MediaTile(
+                              preview: Thumbnail(
+                                chat,
+                                timeline,
+                                file,
+                                compact: true,
+                                messageId: item.messageId,
+                              ),
+                              label: file.name,
+                              video: file.video,
+                              onTap: () => open(item),
                             ),
-                            label: file.name,
-                            video: file.video,
-                            onTap: () => open(item),
                           );
                         },
                       )
                     else
                       SliverList.builder(
                         itemCount: list.items.length,
-                        itemBuilder: (_, i) => row(list.items[i]),
+                        itemBuilder: (_, i) =>
+                            forwardable(list.items[i], row(list.items[i])),
                       ),
                     if (list.busy)
                       const SliverToBoxAdapter(

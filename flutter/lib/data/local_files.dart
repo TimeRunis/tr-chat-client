@@ -145,10 +145,23 @@ class LocalFiles {
     final target = File(p.join(dir.path, '${ChatApi.newId()}$suffix'));
     try {
       final info = await inspectMedia(source, name);
+      var document =
+          mediaType == FileCategory.file || isPhotoshopDocument(name);
+      Uint8List? encoded;
       // Some native PNG decoders expose only the default APNG frame.
-      final convert = compress && !(info.mime == 'image/png' && info.animated);
-      if (convert) {
-        await target.writeAsBytes(await compressedWebP(source), flush: true);
+      if (compress &&
+          !document &&
+          !(info.mime == 'image/png' && info.animated)) {
+        try {
+          encoded = await compressedWebP(source);
+        } on ChatError {
+          // Preserve the original bytes and filename when a codec cannot
+          // produce a previewable image. Staging and I/O errors still surface.
+          document = true;
+        }
+      }
+      if (encoded != null) {
+        await target.writeAsBytes(encoded, flush: true);
         name = p.setExtension(name, '.webp');
       } else {
         await source.copy(target.path);
@@ -160,13 +173,17 @@ class LocalFiles {
         safeName(name),
         size,
         ChatApi.newId(),
-        mediaType: mediaType,
-        mime: convert ? 'image/webp' : info.mime,
-        isAnimated: convert
+        mediaType: document ? FileCategory.file : mediaType,
+        mime: document
+            ? binaryMediaType
+            : encoded != null
+            ? 'image/webp'
+            : info.mime,
+        isAnimated: encoded != null
             ? (await inspectMedia(target, name)).animated
-            : info.animated,
+            : !document && info.animated,
       );
-      upload.thumbnail = thumbnail;
+      upload.thumbnail = document ? null : thumbnail;
       await upload.loadThumbnail();
       return upload;
     } catch (_) {

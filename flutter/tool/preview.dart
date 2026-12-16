@@ -115,12 +115,11 @@ void main() async {
   final chat = ChatController(repo, () {});
   chat.live.state = live.ConnectionState.online;
   await chat.sync(full: true);
-  final mode = ValueNotifier(ThemeMode.system);
   final navigator = GlobalKey<NavigatorState>();
   runApp(
-    ValueListenableBuilder(
-      valueListenable: mode,
-      builder: (context, value, _) => MaterialApp(
+    ListenableBuilder(
+      listenable: chat.appearance,
+      builder: (context, _) => MaterialApp(
         navigatorKey: navigator,
         builder: (context, child) =>
             AccountTheme(chat, child: DesktopWindow.wrap(navigator, child)),
@@ -129,15 +128,8 @@ void main() async {
         supportedLocales: const [Locale('zh', 'CN')],
         theme: const Palette(false).theme,
         darkTheme: const Palette(true).theme,
-        themeMode: value,
-        home: Workspace(
-          chat,
-          logout: () => chat.select(null),
-          onTheme: (v) {
-            chat.appearance.setMode(v);
-            mode.value = v;
-          },
-        ),
+        themeMode: chat.appearance.mode,
+        home: Workspace(chat, logout: () => chat.select(null)),
       ),
     ),
   );

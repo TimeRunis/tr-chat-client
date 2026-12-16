@@ -11,7 +11,8 @@ import '../../ui/motion.dart';
 import '../../ui/theme.dart';
 import '../../ui/floating_filters.dart';
 import 'performance_page.dart';
-import '../update_dialog.dart';
+import 'general_page.dart';
+import 'about_page.dart';
 import 'time_label.dart';
 import 'invitations.dart';
 import 'notification_settings.dart';
@@ -280,7 +281,6 @@ class AccountDrawer extends StatelessWidget {
     BuildContext context,
     ChatController chat,
     VoidCallback logout,
-    ValueChanged<ThemeMode> onTheme,
   ) {
     final duration = context.motion;
     Navigator.of(context, rootNavigator: true).push(
@@ -293,8 +293,7 @@ class AccountDrawer extends StatelessWidget {
         reverseTransitionDuration: duration,
         pageBuilder: (_, _, _) => ListenableBuilder(
           listenable: chat,
-          builder: (_, _) =>
-              AccountDrawer(chat, logout: logout, onTheme: onTheme),
+          builder: (_, _) => AccountDrawer(chat, logout: logout),
         ),
         transitionsBuilder: (_, animation, _, child) => Align(
           alignment: Alignment.centerLeft,
@@ -311,15 +310,9 @@ class AccountDrawer extends StatelessWidget {
     );
   }
 
-  const AccountDrawer(
-    this.chat, {
-    super.key,
-    required this.logout,
-    required this.onTheme,
-  });
+  const AccountDrawer(this.chat, {super.key, required this.logout});
   final ChatController chat;
   final VoidCallback logout;
-  final ValueChanged<ThemeMode> onTheme;
 
   @override
   Widget build(BuildContext context) {
@@ -339,25 +332,26 @@ class AccountDrawer extends StatelessWidget {
         return;
       }
       Navigator.pop(context);
-      if (value == 'updates') {
-        UpdateDialog.show(context, chat.repo.api.proxy);
+      if (value == 'about') {
+        Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => AboutPage(chat.updates, proxy: chat.repo.api.proxy),
+          ),
+        );
       } else if (value == 'logout') {
         logout();
-      } else if (value == 'custom') {
-        try {
-          await chat.appearance.save(chat.appearance.colors, custom: true);
-        } catch (_) {
-          if (context.mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(const SnackBar(content: Text('无法保存外观，请重试')));
-          }
-        }
       } else if (value == 'appearance') {
         Navigator.push(
           context,
           MaterialPageRoute<void>(
-            builder: (_) => AppearancePage(chat.appearance, dark: ui.dark),
+            builder: (_) => AppearancePage(chat.appearance),
           ),
+        );
+      } else if (value == 'general') {
+        Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => const GeneralPage()),
         );
       } else if (value == 'performance') {
         Navigator.push(
@@ -376,8 +370,6 @@ class AccountDrawer extends StatelessWidget {
         );
       } else if (value == 'connect') {
         chat.start();
-      } else {
-        onTheme(ThemeMode.values.byName(value));
       }
     }
 
@@ -420,19 +412,17 @@ class AccountDrawer extends StatelessWidget {
               if (!chat.localOnly)
                 ('profile', LucideIcons.userRoundPen, '头像与昵称'),
               ('notifications', LucideIcons.bell, '消息通知'),
-              ('appearance', LucideIcons.palette, '自定义外观'),
+              if (Theme.of(context).platform == TargetPlatform.windows)
+                ('general', LucideIcons.settings, '通用设置'),
+              ('appearance', LucideIcons.palette, '外观设置'),
               ('performance', LucideIcons.gauge, '性能设置'),
               if (chat.repo.cache != null)
                 ('cache', LucideIcons.hardDrive, '缓存管理'),
-              ('updates', LucideIcons.download, '检查更新'),
-              ('system', LucideIcons.monitor, '跟随系统'),
-              ('light', LucideIcons.sun, '浅色外观'),
-              ('dark', LucideIcons.moon, '深色外观'),
-              ('custom', LucideIcons.swatchBook, '自定义预设'),
+              ('about', LucideIcons.info, '关于'),
               if (!online) ('connect', LucideIcons.refreshCw, '重新连接'),
               ('logout', LucideIcons.logOut, '退出登录'),
             ]) ...[
-              if (id == 'system' || id == 'logout') const Divider(height: 20),
+              if (id == 'logout') const Divider(height: 20),
               PanelAnchor(
                 builder: (source) => ListTile(
                   dense: true,
@@ -451,13 +441,6 @@ class AccountDrawer extends StatelessWidget {
                         : context.accent,
                   ),
                   title: Text(text, style: const TextStyle(fontSize: 14)),
-                  trailing:
-                      (chat.appearance.custom
-                              ? 'custom'
-                              : chat.appearance.mode.name) ==
-                          id
-                      ? Icon(LucideIcons.check, size: 16, color: context.accent)
-                      : null,
                   onTap: () => select(id, source),
                 ),
               ),
@@ -486,7 +469,7 @@ class ConversationTile extends StatelessWidget {
 
   String _pending(Outgoing message) {
     final file = message.file;
-    if (file == null) return message.text;
+    if (file == null) return message.forward?.file.preview ?? message.text;
     return switch (file.category) {
       FileCategory.image => '[图片]',
       FileCategory.video => '[视频]',

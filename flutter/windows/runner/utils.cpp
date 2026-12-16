@@ -7,6 +7,19 @@
 
 #include <iostream>
 
+std::vector<std::string> FileDropPaths(HDROP drop) {
+  const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+  std::vector<std::string> paths;
+  for (UINT i = 0; i < count; ++i) {
+    const UINT size = DragQueryFileW(drop, i, nullptr, 0);
+    std::wstring name(size + 1, L'\0');
+    if (size && DragQueryFileW(drop, i, name.data(), size + 1) == size) {
+      paths.emplace_back(Utf8FromUtf16(name.c_str()));
+    }
+  }
+  return paths;
+}
+
 void CreateAndAttachConsole() {
   if (::AllocConsole()) {
     FILE *unused;

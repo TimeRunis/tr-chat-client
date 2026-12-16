@@ -380,6 +380,14 @@ class PreviewApi extends ChatApi {
     posted.add(item.clientId);
     if (fail) throw const ChatError('发送失败', 400);
     final page = messages[item.roomId]!;
+    Attachment? attachment = files.metadata[item.file?.fileId];
+    if (item.serverForward) {
+      final source = item.forward!.file;
+      final id = ChatApi.newId();
+      attachment = Attachment.fromJson({...source.toJson(), 'fileId': id});
+      files.metadata[id] = attachment;
+      if (files.paths[source.id] case final path?) files.paths[id] = path;
+    }
     final sent = Message(
       'm${page.length}',
       item.roomId,
@@ -388,7 +396,7 @@ class PreviewApi extends ChatApi {
       item.text,
       item.time,
       page.length + 1,
-      file: item.file == null ? null : files.metadata[item.file!.fileId],
+      file: attachment,
     );
     page.add(sent);
     final row = rows.firstWhere((r) => r['conversationId'] == item.roomId);

@@ -56,6 +56,18 @@ class Uploads {
       }
     }
 
+    // Older clients applied the Photoshop image MIME to documents. Changing
+    // an upload's parameters requires a fresh ID. Keep ready/bound IDs intact.
+    if (file.fileId == null &&
+        isPhotoshopDocument(file.name) &&
+        file.mime != binaryMediaType) {
+      file.mime = binaryMediaType;
+      if (file.attempted) {
+        file.uploadId = ChatApi.newId();
+        file.attempted = false;
+        await repo.outbox.save();
+      }
+    }
     var query = file.attempted;
     var replaced = false;
     while (true) {

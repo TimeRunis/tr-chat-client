@@ -93,6 +93,7 @@ class FileApi {
       'FILE_TYPE_REJECTED' => '服务器不接受此文件类型',
       'FILE_QUOTA' => '附件存储空间不足',
       'FILE_STATE_CONFLICT' => '附件已失效，请重试',
+      'FILE_INVALID' => '附件已失效',
       'MEMBERSHIP_INVALID' => '加入身份已失效，请刷新会话',
       'GROUP_FORBIDDEN' => '只有群主和管理员可以修改群头像',
       'STORAGE_UNAVAILABLE' => '文件存储暂时不可用',

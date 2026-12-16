@@ -175,7 +175,11 @@ class MessageRow extends StatelessWidget {
                               attachment.name,
                               attachment.size,
                               onTap: open,
-                              action: '下载文件',
+                              action: pending != null
+                                  ? null
+                                  : attachment.isInvalid
+                                  ? '附件已失效'
+                                  : '下载文件',
                             ),
                             (_, _, final PendingFile upload) when media =>
                               MediaUploadBubble(

@@ -1,4 +1,5 @@
 #include "flutter_window.h"
+#include "clipboard_images.h"
 
 #include <optional>
 #include <flutter/standard_method_codec.h>
@@ -35,6 +36,31 @@ bool FlutterWindow::OnCreate() {
   window_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     const HWND hwnd = GetHandle();
     const auto& method = call.method_name();
+    if (method == "clipboardImages") {
+      ReadClipboardImages(hwnd, *result);
+      return;
+    }
+    if (method == "windowPreferences") {
+      using flutter::EncodableValue;
+      result->Success(EncodableValue(flutter::EncodableMap{
+          {EncodableValue("close"), EncodableValue(DesktopShell::CloseAction())},
+          {EncodableValue("minimizeToTray"), EncodableValue(DesktopShell::MinimizeToTray())},
+      }));
+      return;
+    }
+    if (method == "setCloseAction" || method == "setMinimizeToTray") {
+      const auto* action = std::get_if<std::string>(call.arguments());
+      const auto* minimize = std::get_if<bool>(call.arguments());
+      const bool saved = method == "setCloseAction"
+          ? action && DesktopShell::SetCloseAction(*action)
+          : minimize && DesktopShell::SetMinimizeToTray(*minimize);
+      if (saved) {
+        result->Success();
+      } else {
+        result->Error("settings", "Unable to save window preferences");
+      }
+      return;
+    }
     if (method == "maximized") {
       result->Success(flutter::EncodableValue(IsZoomed(hwnd) != FALSE));
       return;
@@ -100,6 +126,16 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Handle the caption button, system menu and taskbar alike. Fall back to
+  // normal minimization if the tray icon could not be restored.
+  if (message == WM_SYSCOMMAND && (wparam & 0xfff0) == SC_MINIMIZE &&
+      DesktopShell::MinimizeToTray() && shell_.Hide()) {
+    return 0;
+  }
+  if (message == WM_SIZE && wparam == SIZE_MINIMIZED && IsWindowVisible(hwnd) &&
+      DesktopShell::MinimizeToTray()) {
+    shell_.Hide();
+  }
   if (message == WM_CLOSE && window_channel_ && !shell_.exiting()) {
     shell_.Activate();
     window_channel_->InvokeMethod("requestClose", nullptr);

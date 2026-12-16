@@ -49,6 +49,7 @@ class AttachmentCache {
   bool localOnly;
   static const uncached = ChatError('文件尚未缓存，连接服务器后可查看', 409);
   static const unavailable = ChatError('私聊已结束，此文件未缓存到本机', 409);
+  static const invalid = ChatError('附件已失效，本机没有完整缓存', 410, null, 'FILE_INVALID');
   final _avatars = <String, Future<Uint8List>>{};
   static final _avatarScope = _hash('avatars');
   int _avatarGeneration = 0;
@@ -162,8 +163,9 @@ class AttachmentCache {
   }
 
   Future<Uint8List> thumbnail(Conversation room, Attachment file) async {
-    if (localOnly || room.readOnly) {
+    if (localOnly || room.readOnly || file.isInvalid) {
       final existing = await lookup(room, file, thumb: true);
+      if (existing == null && file.isInvalid) throw invalid;
       if (existing == null) throw room.readOnly ? unavailable : uncached;
       return existing.readAsBytes();
     }
@@ -178,6 +180,7 @@ class AttachmentCache {
     // A cached original should never wait behind a network download.
     final cached = await lookup(room, file);
     if (cached != null) return cached;
+    if (file.isInvalid) throw invalid;
     if (room.readOnly) throw unavailable;
     if (localOnly) throw uncached;
     return _get(room, file, progress: progress);
@@ -189,7 +192,12 @@ class AttachmentCache {
     File? source,
     Uint8List? preview,
   }) async {
-    if (_closed || room.readOnly || (localOnly && source == null)) return;
+    if (_closed ||
+        file.isInvalid ||
+        room.readOnly ||
+        (localOnly && source == null)) {
+      return;
+    }
     Future<void> fill(bool thumb) async {
       try {
         await _get(

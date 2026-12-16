@@ -5,9 +5,10 @@ import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart'
-    show MethodCall, MethodChannel, SystemChannels;
+    show LogicalKeyboardKey, MethodCall, MethodChannel, SystemChannels;
 import 'package:tr_chat/application/performance.dart';
 import 'package:tr_chat/application/desktop_window.dart';
+import 'package:tr_chat/application/windows_clipboard.dart';
 import 'package:tr_chat/data/attachment_cache.dart';
 import 'package:tr_chat/domain/timeline.dart';
 import 'package:tr_chat/domain/alerts.dart';
@@ -15,6 +16,7 @@ import 'package:tr_chat/ui/message_banner.dart';
 import 'package:tr_chat/ui/zoom_image.dart';
 import 'package:tr_chat/application/incoming_files.dart';
 import 'package:tr_chat/features/chat/incoming_files.dart';
+import 'package:tr_chat/features/chat/recipient_picker.dart';
 import 'package:tr_chat/ui/color_picker.dart';
 import 'package:tr_chat/ui/bubble_menu.dart';
 import 'package:tr_chat/ui/bubble_press.dart';
@@ -97,7 +99,7 @@ Future<ChatController> workspace(WidgetTester tester, Size size) async {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('zh', 'CN')],
       builder: (context, child) => AccountTheme(chat, child: child!),
-      home: Workspace(chat, logout: () {}, onTheme: (_) {}),
+      home: Workspace(chat, logout: () {}),
     ),
   );
   await tester.pumpAndSettle();
@@ -144,7 +146,7 @@ void main() {
       expect(current().ui.canvas, const Color(0xffe1eef4));
       await tester.tap(find.byTooltip('账号与外观'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('自定义外观'));
+      await tester.tap(find.text('外观设置'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('自定义预设'));
       await tester.pumpAndSettle();
@@ -219,6 +221,165 @@ void main() {
       expect(repo.outbox.items, isEmpty);
       expect(chat.active, isNull);
     },
+  );
+
+  testWidgets(
+    'forward a whole bubble to a private chat or group without consuming drafts',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      final source = chat.active!;
+      final message = source.messages.last;
+      final api = chat.repo.api as PreviewApi;
+      for (final id in ['2', '3']) {
+        final target = chat.repo.rooms[id]!..draft = '未发送的草稿';
+        await tester.longPress(
+          find.descendant(
+            of: find.byType(BubblePress),
+            matching: find.text(message.text),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('转发'), findsOneWidget, reason: 'target $id');
+        await tester.tap(find.text('转发'));
+        await tester.pumpAndSettle();
+        expect(find.text('转发到其他应用'), findsOneWidget);
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(RecipientPicker),
+            matching: find.byType(TextField),
+          ),
+          target.room.title,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(RecipientTile));
+        await tester.pumpAndSettle();
+        expect(find.text('确认转发'), findsOneWidget);
+        expect(api.messages[id]!.last.text, isNot(message.text));
+        await tester.tap(find.widgetWithText(FilledButton, '发送'));
+        await tester.pumpAndSettle();
+        expect(api.messages[id]!.last.text, message.text);
+        expect(api.messages[id]!.last.clientId, isNot(message.clientId));
+        expect(target.draft, '未发送的草稿');
+        expect(chat.active, same(source));
+        expect(target.pending, isEmpty);
+        expect(find.text('已转发给 ${target.room.title}'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsNothing);
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'attachments can be forwarded from a bubble and the group file list',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      final source = chat.active!;
+      final api = chat.repo.api as PreviewApi;
+      const file = Attachment('42', 'notes.txt', 3, 'text/plain');
+      final message = Message(
+        '8',
+        '1',
+        me.id,
+        'c8',
+        '',
+        DateTime.now(),
+        8,
+        file: file,
+      );
+      api.messages['1']!.add(message);
+      api.rows.first.addAll({
+        'latestSeq': '8',
+        'lastMessage': message.toJson(),
+      });
+      chat.live.onEvent('message.created', {
+        'membershipId': source.room.membership,
+        'message': message.toJson(),
+      });
+      await tester.pumpAndSettle();
+      await tester.longPress(find.byType(FileCard));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('转发'));
+      await tester.pumpAndSettle();
+      for (final id in ['2', '3']) {
+        if (id == '3') {
+          Navigator.of(
+            tester.element(find.byType(ChatView)),
+            rootNavigator: true,
+          ).push(
+            MaterialPageRoute<void>(builder: (_) => GroupFiles(chat, source)),
+          );
+          await tester.pumpAndSettle();
+          await tester.longPress(find.text(file.name));
+          await tester.pumpAndSettle();
+        }
+        final target = chat.repo.rooms[id]!;
+        expect(find.text('转发到其他应用'), findsOneWidget);
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(RecipientPicker),
+            matching: find.byType(TextField),
+          ),
+          target.room.title,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(RecipientTile));
+        await tester.pumpAndSettle();
+        expect(find.text('确认转发'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(FileCard),
+            matching: find.text(file.name),
+          ),
+          findsWidgets,
+        );
+        await tester.tap(find.widgetWithText(FilledButton, '发送'));
+        await tester.pumpAndSettle();
+        final sent = api.messages[id]!.last;
+        expect(sent.file!.id, isNot(file.id));
+        expect(sent.file!.name, file.name);
+        expect(target.pending, isEmpty);
+        expect(find.text('已转发给 ${target.room.title}'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'external text sharing reveals just the message, and no stale file paths',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      final message = chat.active!.messages.last;
+      const channel = MethodChannel('dev.fluttercommunity.plus/share');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      MethodCall? shared;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        shared = call;
+        return 'ok';
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.longPress(find.text(message.text));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('转发'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('转发到其他应用'));
+      await tester.pumpAndSettle();
+      expect(shared?.method, 'share');
+      expect(shared?.arguments['text'], message.text);
+      expect(shared?.arguments['paths'] ?? [], isEmpty);
+      expect(find.byType(RecipientPicker), findsNothing);
+      expect((chat.repo.api as PreviewApi).posted, isEmpty);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
   testWidgets(
@@ -1180,13 +1341,46 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
+  testWidgets(
+    'theme choices live in appearance settings and follow system changes',
+    (tester) async {
+      final chat = await workspace(tester, const Size(360, 780));
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      for (final mode in [ThemeMode.dark, ThemeMode.system]) {
+        await tester.tap(find.byTooltip('账号与外观'));
+        await tester.pumpAndSettle();
+        expect(find.text('跟随系统'), findsNothing);
+        expect(find.text('自定义预设'), findsNothing);
+        expect(find.text('通用设置'), findsNothing);
+        await tester.tap(find.text('外观设置'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(mode == ThemeMode.dark ? '深色' : '跟随系统'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('保存'));
+        await tester.pumpAndSettle();
+        expect(chat.appearance.mode, mode);
+        expect(
+          tester.element(find.byType(Workspace)).ui.dark,
+          mode == ThemeMode.dark,
+        );
+      }
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      await tester.pumpAndSettle();
+      expect(tester.element(find.byType(Workspace)).ui.dark, isTrue);
+      final saved = Appearance(chat.repo.outbox);
+      await saved.restore();
+      expect(saved.mode, ThemeMode.system);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWidgets('both sides have bubbles and custom colors persist per account', (
     tester,
   ) async {
     final chat = await workspace(tester, const Size(375, 760));
     await tester.tap(find.byTooltip('账号与外观'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('自定义外观'));
+    await tester.tap(find.text('外观设置'));
     await tester.pumpAndSettle();
     expect(find.byType(TextBubble), findsNWidgets(2));
     await tester.tap(find.text('对方气泡'));
@@ -1196,10 +1390,10 @@ void main() {
     await tester.tap(find.text('应用颜色'));
     await tester.pumpAndSettle();
     expect(find.text('#123456'), findsOneWidget);
-    await tester.tap(find.text('深色配色'));
+    await tester.tap(find.text('深色'));
     await tester.pumpAndSettle();
     expect(find.text('#123456'), findsNothing);
-    await tester.tap(find.text('浅色配色'));
+    await tester.tap(find.text('浅色'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -1213,34 +1407,44 @@ void main() {
     expect(readableOn(ctx.chatColor(ChatColor.other)), Colors.white);
     final saved = Appearance(chat.repo.outbox);
     await saved.restore();
+    expect(saved.mode, ThemeMode.light);
     expect(saved.colors['light.other'], 0xff123456);
     final other = Appearance(Outbox(chat.repo.outbox.store, 'second'));
     await other.restore();
     expect(other.colors, isEmpty);
   });
   testWidgets(
-    'Windows close requests show one dialog and dispatch hide or quit',
+    'Windows remembers close preferences only when checked and honors them on restart',
     (tester) async {
       const channel = DesktopWindow.channel;
       final messenger = tester.binding.defaultBinaryMessenger;
       final actions = <String>[];
+      var close = 'ask';
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'maximized') return false;
+        if (call.method == 'windowPreferences') return {'close': close};
+        if (call.method == 'setCloseAction') {
+          close = call.arguments as String;
+          return null;
+        }
         actions.add(call.method);
         return call.method == 'hide' ? true : null;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      final navigator = GlobalKey<NavigatorState>();
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigator,
-          theme: const Palette(false).theme,
-          builder: (_, child) => DesktopWindow(child!, navigator: navigator),
-          home: const Scaffold(body: Text('TR Chat')),
-        ),
-      );
-      await tester.pumpAndSettle();
-      for (final label in ['收起到托盘', '直接退出']) {
+      Future<void> start() async {
+        final navigator = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: navigator,
+            theme: const Palette(false).theme,
+            builder: (_, child) => DesktopWindow(child!, navigator: navigator),
+            home: const Scaffold(body: Text('TR Chat')),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> requestClose() async {
         for (var i = 0; i < 2; i++) {
           messenger.handlePlatformMessage(
             channel.name,
@@ -1249,13 +1453,88 @@ void main() {
           );
         }
         await tester.pumpAndSettle();
+      }
+
+      await start();
+      for (final label in ['收起到托盘', '直接退出']) {
+        await requestClose();
         expect(find.byType(WindowCloseDialog), findsOneWidget);
         await tester.tap(find.text(label));
         await tester.pumpAndSettle();
         expect(find.byType(WindowCloseDialog), findsNothing);
+        expect(close, 'ask');
       }
-      expect(actions, ['hide', 'quit']);
+      await requestClose();
+      await tester.tap(find.text('记住我的选择'));
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      expect(close, 'ask');
+      for (final (label, action) in [('收起到托盘', 'tray'), ('直接退出', 'quit')]) {
+        await requestClose();
+        await tester.tap(find.text('记住我的选择'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        expect(close, action);
+        await start();
+        await requestClose();
+        expect(find.byType(WindowCloseDialog), findsNothing);
+        await WindowPreferences.setClose(WindowCloseAction.ask);
+      }
+      expect(actions, ['hide', 'quit', 'hide', 'hide', 'quit', 'quit']);
     },
+  );
+
+  testWidgets(
+    'Windows general settings restore independent close and minimize choices',
+    (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final prefs = <String, Object>{'close': 'ask', 'minimizeToTray': false};
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(DesktopWindow.channel, null),
+      );
+      messenger.setMockMethodCallHandler(DesktopWindow.channel, (call) async {
+        if (call.method == 'windowPreferences') return prefs;
+        if (call.method == 'setCloseAction') prefs['close'] = call.arguments;
+        if (call.method == 'setMinimizeToTray') {
+          prefs['minimizeToTray'] = call.arguments;
+        }
+        return null;
+      });
+      final chat = await workspace(tester, const Size(1000, 800));
+      Future<void> open() async {
+        await tester.tap(find.byTooltip('账号与外观'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('通用设置'));
+        await tester.pumpAndSettle();
+      }
+
+      List<int> selected() => tester
+          .widgetList<Tabs>(find.byType(Tabs))
+          .map((tabs) => tabs.selected)
+          .toList();
+      await open();
+      expect(selected(), [0, 0]);
+      await tester.tap(find.text('直接退出'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('收起到托盘').last);
+      await tester.pumpAndSettle();
+      expect(prefs, {'close': 'quit', 'minimizeToTray': true});
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await open();
+      expect(selected(), [2, 1]);
+      await tester.tap(find.text('每次询问'));
+      await tester.pumpAndSettle();
+      expect(prefs['close'], 'ask');
+      expect(selected(), [0, 1]);
+      await tester.tap(find.text('最小化到任务栏'));
+      await tester.pumpAndSettle();
+      expect(prefs['minimizeToTray'], isFalse);
+      expect(selected(), [0, 0]);
+      chat.stop();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   testWidgets('window caption controls call their respective actions', (
@@ -1739,7 +2018,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: const Palette(false).theme,
-          home: Workspace(chat, logout: () {}, onTheme: (_) {}),
+          home: Workspace(chat, logout: () {}),
         ),
       );
       await tester.pumpAndSettle();
@@ -1875,6 +2154,138 @@ void main() {
       chat.stop();
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'Windows Ctrl+V sends copied images only and preserves ordinary text paste',
+    (tester) async {
+      final chat = await workspace(tester, const Size(650, 760));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      final root = Directory.systemTemp.createTempSync('tr-paste-test-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (_) async => root.path,
+      );
+      final photo = File('tool/media/flutter_assets/preview/gecko-320-213.jpg');
+      final files = [
+        photo.copySync('${root.path}/一.jpg').path,
+        (File('${root.path}/不要发.txt')..writeAsStringSync('不要发')).path,
+        photo.copySync('${root.path}/二.JPG').path,
+      ];
+      Object? images;
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(DesktopWindow.channel, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
+      });
+      messenger.setMockMethodCallHandler(DesktopWindow.channel, (call) async {
+        expect(call.method, 'clipboardImages');
+        return images;
+      });
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') return {'text': '文字'};
+        if (call.method == 'Clipboard.hasStrings') {
+          return {'value': images == null};
+        }
+        return null;
+      });
+      Future<void> paste() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      }
+
+      await tester.enterText(find.byType(TextField), '草稿');
+      await paste();
+      await tester.pump();
+      expect(chat.active!.draft, '草稿文字');
+      final api = chat.repo.api as PreviewApi;
+      final first = chat.active!.messages.length;
+      images = files;
+      await paste();
+      for (var i = 0; i < 200 && api.posted.length < 2; i++) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(chat.active!.messages.skip(first).map((m) => m.file!.name), [
+        '一.webp',
+        '二.webp',
+      ]);
+      expect(chat.active!.draft, '草稿文字');
+      expect(find.text('发送附件'), findsNothing);
+      images = File('android/app/src/main/res/mipmap-mdpi/ic_launcher.png')
+          .readAsBytesSync();
+      await tester.tap(
+        find.byType(TextField),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('粘贴'));
+      for (var i = 0; i < 200 && api.posted.length < 3; i++) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(api.posted, hasLength(3));
+      expect(chat.active!.messages.last.file!.name, matches(r'^截图-\d+\.webp$'));
+      expect(chat.active!.draft, '草稿文字');
+      expect(
+        root.listSync().where((e) => e.path.contains('tr-attachment-')),
+        isEmpty,
+      );
+      chat.stop();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'Windows pasted screenshot is temporary and removed even on failure',
+    (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final bytes = File('android/app/src/main/res/mipmap-mdpi/ic_launcher.png')
+          .readAsBytesSync();
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(DesktopWindow.channel, null);
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
+      });
+      final root = Directory.systemTemp.createTempSync('tr-clipboard-test-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      messenger.setMockMethodCallHandler(
+        DesktopWindow.channel,
+        (_) async => bytes,
+      );
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (_) async => root.path,
+      );
+      await tester.runAsync(() async {
+        await expectLater(
+          pasteWindowsImages((paths) async {
+            expect(await File(paths.single).readAsBytes(), bytes);
+            throw StateError('send failed');
+          }),
+          throwsStateError,
+        );
+        expect(root.listSync(), isEmpty);
+      });
+    },
   );
 
   testWidgets(

@@ -15,6 +15,7 @@ import 'uploads.dart';
 import 'message_alerts.dart';
 import 'appearance.dart';
 import 'performance.dart';
+import 'update_schedule.dart';
 
 class ChatController extends ChangeNotifier {
   ChatController(
@@ -38,6 +39,7 @@ class ChatController extends ChangeNotifier {
   late final MessageAlerts alerts;
   late final appearance = Appearance(repo.outbox);
   late final performance = PerformanceSettings(repo.outbox);
+  late final updates = UpdateSchedule(repo.outbox.store);
   bool get _connectedInBackground => foreground || alerts.canRun;
   bool get localOnly => _localOnly;
   bool canSend(Timeline t) => !localOnly && repo.live(t);
@@ -506,6 +508,7 @@ class ChatController extends ChangeNotifier {
               item.seq >= t.room.visibleFrom &&
               !t.isRecalled(item.messageId),
         )
+        .map(t.latestFile)
         .toList();
     repo.cache?.workspace.indexFiles(t.room, items);
     for (final item in items) {
@@ -812,6 +815,7 @@ class ChatController extends ChangeNotifier {
         }
         _schedule(full: true);
       case 'message.edited':
+      case 'message.file_invalidated':
       case 'message.recalled':
         final m = Message.fromJson(data['message']);
         final t = repo.rooms[m.roomId];
@@ -945,17 +949,86 @@ class ChatController extends ChangeNotifier {
 
   Future<void> send(Timeline t, String text) async {
     if (!canSend(t) || text.trim().isEmpty) return;
+    t.draft = '';
+    await _enqueue(t, text);
+  }
+
+  String? forwardError(Timeline source, ForwardSource message) {
+    if (!repo.owns(source) ||
+        message.roomId != source.room.id ||
+        (message is PendingForward &&
+            message.membership != source.room.membership) ||
+        message.seq < source.room.visibleFrom) {
+      return '原会话已失效';
+    }
+    final current = message is Message
+        ? source.latestVersion(message)
+        : source.changedAt(message.seq);
+    if (source.isRecalled(message.messageId) || current?.recalled == true) {
+      return '这条消息已撤回';
+    }
+    if (current != null &&
+        (current.id != message.messageId ||
+            current.file?.id != message.file?.id ||
+            (message is Message &&
+                message.file == null &&
+                current.changeSeq != message.changeSeq))) {
+      return '消息已更新，请重新选择';
+    }
+    if (message.file == null && message.forwardText.trim().isEmpty) {
+      return '无法转发空消息';
+    }
+    return null;
+  }
+
+  Future<void> forwardMessage(
+    Timeline source,
+    ForwardSource message,
+    Timeline recipient,
+  ) async {
+    final error = forwardError(source, message);
+    if (error != null) throw ChatError(error, 409);
+    if (!canSend(recipient)) {
+      throw ChatError(localOnly ? disconnected : '此会话已无法发送消息', 409);
+    }
+    // Forwarding must leave the recipient's composer and saved draft intact.
+    final current = switch (message) {
+      GroupFile item => source.latestFile(item),
+      Message m => source.latestVersion(m),
+      PendingForward pending => pending,
+    };
+    final item = await _enqueue(
+      recipient,
+      message.forwardText,
+      forward: message.file == null
+          ? null
+          : PendingForward(current, source.room.membership),
+    );
+    if (item.state == Delivery.failed) {
+      throw ChatError(item.error ?? '转发失败，请在目标会话重试', 409);
+    }
+    if (!repo.live(recipient) || recipient.pending.contains(item)) {
+      throw const ChatError('转发未确认，请查看目标会话', 409);
+    }
+  }
+
+  Future<Outgoing> _enqueue(
+    Timeline t,
+    String text, {
+    PendingForward? forward,
+  }) async {
     final item = Outgoing(
       t.room.id,
       t.room.membership,
       ChatApi.newId(),
       text,
       DateTime.now(),
+      forward: forward,
     );
     repo.outbox.items[item.clientId] = item;
     t.pending.add(item);
-    t.draft = '';
     await deliver(t, item);
+    return item;
   }
 
   Future<void> sendFile(Timeline t, PendingFile file) => sendFiles(t, [file]);
@@ -1044,6 +1117,56 @@ class ChatController extends ChangeNotifier {
     _notify();
   }
 
+  Timeline _forwardSource(PendingForward forward) {
+    final source = repo.rooms[forward.roomId];
+    if (source == null) throw const ChatError('原会话已失效', 409);
+    // An outbox item can be restored before the source history is opened.
+    if (source.changedAt(forward.seq) == null &&
+        source.room.membership == forward.membership) {
+      final saved = repo.cache?.messages.read(
+        source.room,
+        forward.seq,
+        forward.seq,
+      )[forward.seq];
+      if (saved != null && saved.recalled) source.applyVersion(saved);
+    }
+    final error = forwardError(source, forward);
+    if (error != null) throw ChatError(error, 409);
+    return source;
+  }
+
+  Future<void> _uploadCached(Timeline target, Outgoing item) async {
+    final forward = item.forward!;
+    final file = forward.file;
+    final source = _forwardSource(forward);
+    // Only finalized originals in this account and membership pass lookup.
+    // The upload reads the immutable cache directly, without transcoding it.
+    final cached = await repo.cache?.lookup(source.room, file);
+    if (!repo.live(target) || !target.pending.contains(item)) return;
+    _forwardSource(forward);
+    if (cached == null) {
+      throw const ChatError('附件已失效，本机没有完整缓存，无法转发', 410);
+    }
+    if (!uploads.start(item)) return;
+    // The server rejected the original request. Binding a new upload is a
+    // different operation and therefore needs its own idempotency key.
+    repo.outbox.items.remove(item.clientId);
+    item.clientId = ChatApi.newId();
+    item.file = PendingFile(
+      cached.path,
+      file.name,
+      file.size,
+      ChatApi.newId(),
+      mime: file.mediaType,
+      mediaType: file.category,
+      isAnimated: file.isAnimated,
+    );
+    item.state = Delivery.uploading;
+    repo.outbox.items[item.clientId] = item;
+    _notify();
+    await repo.outbox.save();
+  }
+
   Future<void> deliver(Timeline t, Outgoing item) async {
     if (localOnly) return;
     bool valid() =>
@@ -1057,11 +1180,18 @@ class ChatController extends ChangeNotifier {
     _notify();
     try {
       await repo.outbox.save();
+      // A retry of an unconfirmed forward must query the same UUID first,
+      // even if a later event marked the attachment invalid.
+      if (valid() && item.serverForward && item.forward!.file.isInvalid) {
+        await _uploadCached(t, item);
+      }
       for (var attempt = 0; valid(); attempt++) {
         try {
+          if (item.forward case final forward?) _forwardSource(forward);
           if (item.state == Delivery.uploading) {
             await uploads.prepare(t, item);
             if (!valid()) return;
+            if (item.forward case final forward?) _forwardSource(forward);
             item.state = Delivery.sending;
             _notify();
           }
@@ -1081,6 +1211,13 @@ class ChatController extends ChangeNotifier {
           _schedule();
           return;
         } on ChatError catch (e) {
+          if (valid() &&
+              item.serverForward &&
+              e.status == 410 &&
+              e.code == 'FILE_INVALID') {
+            await _uploadCached(t, item);
+            continue;
+          }
           if (!e.transient || attempt >= 2 || !foreground) rethrow;
           final delay = e.retryAfter ?? Duration(seconds: 1 << attempt);
           if (item.state == Delivery.uploading) {
@@ -1099,6 +1236,15 @@ class ChatController extends ChangeNotifier {
       }
       item.state = Delivery.failed;
       item.error = e is ChatError ? e.message : '无法保存待发消息';
+      if (item.serverForward && e is ChatError) {
+        item.error = switch (e.code) {
+          'FILE_TOO_LARGE' => '附件超过服务器大小限制，无法转发',
+          'FILE_QUOTA' => '附件存储空间不足，无法转发',
+          'NOT_FOUND' => '原附件已撤回或不可见，无法转发',
+          _ when e.status == 403 => '没有权限转发此附件',
+          _ => e.message,
+        };
+      }
     } finally {
       uploads.finish(item);
       _notify();

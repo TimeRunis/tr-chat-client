@@ -19,6 +19,18 @@ class Timeline {
   int completedChanges = 0;
   bool isRecalled(String messageId) => _recalled.contains(messageId);
   int get recallCount => _recalled.length;
+  int get fileRevision => _changes.length + recallCount;
+
+  GroupFile latestFile(GroupFile item) {
+    final updated = _changes[item.seq];
+    if (updated != null &&
+        updated.id == item.messageId &&
+        updated.file?.isInvalid == true &&
+        !item.file.isInvalid) {
+      return GroupFile.fromMessage(updated, item.senderName);
+    }
+    return item;
+  }
 
   bool canRecall(Message m, String user) {
     if (room.readOnly ||

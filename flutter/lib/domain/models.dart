@@ -63,10 +63,17 @@ class Invitation extends ConversationResult {
       created = DateTime.tryParse(j['createdAt'] ?? '')?.toLocal();
 }
 
+const binaryMediaType = 'application/octet-stream';
+
+bool isPhotoshopDocument(String name) {
+  final lower = name.toLowerCase();
+  return lower.endsWith('.psd') || lower.endsWith('.psb');
+}
+
 class Attachment {
   final String id, name, mediaType;
   final int size;
-  final bool isAnimated;
+  final bool isAnimated, isInvalid;
   static const autoImageLimit = 5 * 1024 * 1024;
   bool get previewOnly => image && size > autoImageLimit;
   bool get autoAnimate => image && isAnimated && !previewOnly;
@@ -76,13 +83,15 @@ class Attachment {
     this.size,
     this.mediaType, {
     this.isAnimated = false,
+    this.isInvalid = false,
   });
   factory Attachment.fromJson(Json j) => Attachment(
     j['fileId'],
     j['name'],
     int.parse(j['size']),
-    j['mediaType'] ?? 'application/octet-stream',
+    j['mediaType'] ?? binaryMediaType,
     isAnimated: j['isAnimated'] == true,
+    isInvalid: j['isInvalid'] == true,
   );
   Json toJson() => {
     'fileId': id,
@@ -90,15 +99,19 @@ class Attachment {
     'size': '$size',
     'mediaType': mediaType,
     'isAnimated': isAnimated,
+    if (isInvalid) 'isInvalid': true,
   };
-  bool get image => mediaType.startsWith('image/');
+  bool get image =>
+      mediaType.startsWith('image/') && !isPhotoshopDocument(name);
   bool get video => mediaType.startsWith('video/');
   FileCategory get category => image
       ? FileCategory.image
       : video
       ? FileCategory.video
       : FileCategory.file;
-  String get preview => image
+  String get preview => isInvalid
+      ? '[附件已失效]'
+      : image
       ? '[图片]'
       : video
       ? '[视频]'
@@ -117,10 +130,28 @@ extension HistorySettings on HistoryPolicy {
 
 enum FileCategory { all, image, video, file }
 
-class GroupFile {
-  final String roomId, messageId, senderName;
+sealed class ForwardSource {
+  String get roomId;
+  String get messageId;
+  int get seq;
+  Attachment? get file;
+}
+
+extension ForwardPreview on ForwardSource {
+  String get forwardText => switch (this) {
+    Message m => m.text,
+    _ => '',
+  };
+}
+
+class GroupFile implements ForwardSource {
+  @override
+  final String roomId, messageId;
+  final String senderName;
   final DateTime sent;
+  @override
   final int seq;
+  @override
   final Attachment file;
   GroupFile.fromMessage(Message m, this.senderName)
     : roomId = m.roomId,
@@ -179,7 +210,10 @@ class Person {
   };
 }
 
-class Message {
+class Message implements ForwardSource {
+  @override
+  String get messageId => id;
+  @override
   final Attachment? file;
   final int changeSeq;
   final DateTime? editedAt, recalledAt;
@@ -187,8 +221,11 @@ class Message {
   bool get recalled => recalledAt != null || recalledBy != null;
   String get preview => recalled ? '[消息已撤回]' : file?.preview ?? text;
   bool editableBy(String user) => !recalled && file == null && sender == user;
-  final String id, roomId, sender, clientId, text;
+  final String id, sender, clientId, text;
+  @override
+  final String roomId;
   final DateTime time;
+  @override
   final int seq;
   const Message(
     this.id,
@@ -252,7 +289,7 @@ class PendingFile {
   final String path, name;
   final int size;
   final FileCategory? mediaType;
-  final String? mime;
+  String? mime;
   final bool isAnimated;
   // Never serialize pixels into the secure outbox. A restored upload can
   // extract the preview again from the immutable staging file.
@@ -283,6 +320,7 @@ class PendingFile {
     mediaType: switch (j['mediaType']) {
       'image' => FileCategory.image,
       'video' => FileCategory.video,
+      'file' => FileCategory.file,
       _ => null,
     },
     attempted: true,
@@ -299,9 +337,44 @@ class PendingFile {
   };
 }
 
+// Local identity is needed to check the right cache after a retry or restart.
+// Only file.id is sent to the server.
+class PendingForward implements ForwardSource {
+  @override
+  final String roomId, messageId;
+  final String membership;
+  @override
+  final int seq;
+  @override
+  final Attachment file;
+
+  PendingForward(ForwardSource source, this.membership)
+    : roomId = source.roomId,
+      messageId = source.messageId,
+      seq = source.seq,
+      file = source.file!;
+  PendingForward.fromJson(Json j)
+    : roomId = j['roomId'],
+      membership = j['membership'],
+      messageId = j['messageId'],
+      seq = j['seq'],
+      file = Attachment.fromJson(j['file']);
+  Json toJson() => {
+    'roomId': roomId,
+    'membership': membership,
+    'messageId': messageId,
+    'seq': seq,
+    'file': file.toJson(),
+  };
+}
+
 class Outgoing {
-  final PendingFile? file;
-  final String roomId, membership, clientId, text;
+  PendingFile? file;
+  // Retain the source for visibility checks even after switching to a cached upload.
+  final PendingForward? forward;
+  bool get serverForward => forward != null && file == null;
+  final String roomId, membership, text;
+  String clientId;
   final DateTime time;
   Delivery state;
   String? error;
@@ -313,7 +386,8 @@ class Outgoing {
     this.time, {
     this.state = Delivery.sending,
     this.file,
-  });
+    this.forward,
+  }) : assert(forward == null || text == '');
   factory Outgoing.fromJson(Json j) => Outgoing(
     j['conversationId'],
     j['membershipId'],
@@ -322,11 +396,16 @@ class Outgoing {
     DateTime.parse(j['time']).toLocal(),
     state: Delivery.failed,
     file: j['upload'] == null ? null : PendingFile.fromJson(j['upload']),
+    forward: j['forward'] == null
+        ? null
+        : PendingForward.fromJson(j['forward']),
   );
   Json get body => {
     'membershipId': membership,
     'clientMessageId': clientId,
-    if (file == null) ...{
+    if (serverForward)
+      'sourceFileId': forward!.file.id
+    else if (file == null) ...{
       'text': text,
       'type': 'text',
     } else ...{
@@ -339,6 +418,7 @@ class Outgoing {
     'clientMessageId': clientId,
     'text': text,
     if (file != null) 'upload': file!.toJson(),
+    if (forward != null) 'forward': forward!.toJson(),
     'conversationId': roomId,
     'time': time.toUtc().toIso8601String(),
   };

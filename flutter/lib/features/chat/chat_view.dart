@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../application/chat_controller.dart';
+import '../../application/windows_clipboard.dart';
 import '../../application/windows_file_drop.dart';
 import '../../data/chat_api.dart';
 import '../../data/local_files.dart';
@@ -237,6 +238,31 @@ class _ChatViewState extends State<ChatView> {
       if (!mounted || !current()) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('无法选择文件，请重试或直接拖入文件')));
+    }
+  }
+
+  bool get _acceptsFiles =>
+      widget.workspaceVisible &&
+      chat.active == t &&
+      chat.canSend(t) &&
+      ModalRoute.isCurrentOf(context) == true &&
+      (_entrance?.isCompleted ?? true);
+
+  Future<bool> _pasteImages() async {
+    if (!_acceptsFiles) return true;
+    final recipient = t;
+    try {
+      return await pasteWindowsImages((paths) async {
+        if (mounted && t == recipient && _acceptsFiles) {
+          await _drop(paths, false);
+        }
+      });
+    } catch (_) {
+      if (mounted && t == recipient && _acceptsFiles) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('无法读取剪贴板图片，请重试或拖入图片')));
+      }
+      return true;
     }
   }
 
@@ -488,6 +514,7 @@ class _ChatViewState extends State<ChatView> {
         text: item.text,
         name: chat.me.name,
         time: item.time,
+        file: item.serverForward ? item.forward?.file : null,
         pending: item,
         cancel: () => chat.cancelUpload(item),
         retry: chat.localOnly ? null : () => chat.deliver(t, item),
@@ -786,6 +813,7 @@ class _ChatViewState extends State<ChatView> {
                                 ),
                                 child: Composer(
                                   attach: windows ? _chooseFiles : _toggleTray,
+                                  pasteImages: windows ? _pasteImages : null,
                                   expanded: tray,
                                   controller: draft,
                                   focus: focus,
@@ -811,12 +839,7 @@ class _ChatViewState extends State<ChatView> {
     if (!windows) return content;
     return WindowsFileDrop(
       recipient: room.title,
-      enabled:
-          widget.workspaceVisible &&
-          chat.canSend(t) &&
-          chat.active == t &&
-          ModalRoute.isCurrentOf(context) == true &&
-          (_entrance?.isCompleted ?? true),
+      enabled: _acceptsFiles,
       onDrop: _drop,
       child: content,
     );

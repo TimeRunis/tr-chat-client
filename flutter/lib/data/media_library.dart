@@ -74,7 +74,9 @@ class LocalMedia {
       compress: !video && !original,
       mediaType: video ? FileCategory.video : FileCategory.image,
     );
-    if (upload.thumbnail == null && asset != null) {
+    if (upload.category != FileCategory.file &&
+        upload.thumbnail == null &&
+        asset != null) {
       try {
         upload.thumbnail = await thumbnail();
       } on Exception {
@@ -100,16 +102,18 @@ class MediaLibrary {
   bool get desktop => !LocalFiles.mobile;
 
   static PMFilter recentOrder({required bool android}) {
-    // Android records additions to the second. Break ties before pagination.
-    // On iOS photo_manager reads the native Recents collection backwards
-    // when no sort descriptor is set, preserving the order of imports.
+    // Sort the whole library before paging. A media rescan can give years of
+    // old photos the same recent import time. Screenshots may lack EXIF.
     final filter = AdvancedCustomFilter();
     if (android) {
       filter
-        ..addOrderBy(column: CustomColumns.android.createDate, isAsc: false)
+        ..addOrderBy(column: CustomColumns.android.modifiedDate, isAsc: false)
+        ..addOrderBy(column: CustomColumns.android.dateTaken, isAsc: false)
         ..addOrderBy(column: CustomColumns.android.id, isAsc: false);
     } else {
-      filter.needTitle = true;
+      filter
+        ..needTitle = true
+        ..addOrderBy(column: CustomColumns.darwin.createDate, isAsc: false);
     }
     return filter;
   }

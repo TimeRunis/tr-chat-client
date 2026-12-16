@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_chat/application/update_schedule.dart';
 import 'package:tr_chat/data/app_update.dart';
+import 'package:tr_chat/features/conversations/about_page.dart';
 import 'package:tr_chat/features/update_dialog.dart';
 
 import 'support/fixtures.dart';
@@ -17,6 +19,77 @@ void main() {
 
   Future<String> ios(String? compiled) =>
       readInstalledVersion(platform: 'ios', buildName: compiled);
+
+  test('successful checks reset the device interval and never disables only automatic checks', () async {
+    final store = MemoryStore();
+    final schedule = UpdateSchedule(store);
+    await schedule.load();
+    expect(schedule.days, 1);
+    await schedule.setDays(9);
+    await schedule.recordSuccess();
+    final restored = UpdateSchedule(store);
+    await restored.load();
+    final last = restored.checkedAt!;
+    expect(
+      restored.remaining(last.add(const Duration(days: 8))),
+      const Duration(days: 1),
+    );
+    expect(
+      restored.remaining(last.add(const Duration(days: 9))),
+      Duration.zero,
+    );
+    await restored.setDays(0);
+    await schedule.load();
+    expect(schedule.remaining(last.add(const Duration(days: 500))), isNull);
+  });
+
+  testWidgets(
+    'About saves custom days and never, with manual checks still available',
+    (tester) async {
+      final store = MemoryStore();
+      final schedule = UpdateSchedule(store);
+      await schedule.setDays(0);
+      var attempts = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: UpdateCheck(
+            schedule: schedule,
+            readVersion: () async {
+              attempts++;
+              throw const VersionUnavailable();
+            },
+            child: AboutPage(schedule, readVersion: () async => '1.1.2'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(attempts, 0);
+      expect(find.textContaining('版本 1.1.2'), findsOneWidget);
+      expect(find.text('永不'), findsOneWidget);
+      await tester.tap(find.text('检查更新'));
+      await tester.pump();
+      expect(find.byType(UpdateDialog), findsOneWidget);
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('自动检查更新'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('自定义天数'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '13');
+      await tester.pump();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('每 13 天'), findsOneWidget);
+      final restored = UpdateSchedule(store);
+      await restored.load();
+      expect(restored.days, 13);
+      await tester.tap(find.text('自动检查更新'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('永不'));
+      await tester.pumpAndSettle();
+      expect(schedule.days, 0);
+    },
+  );
 
   test(
     'iOS prefers the app bundle even if Flutter has a stale version',
@@ -96,7 +169,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: UpdateCheck(
-            store: store,
+            schedule: UpdateSchedule(store),
             readVersion: missing,
             child: const Text('聊天'),
           ),

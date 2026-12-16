@@ -7,6 +7,7 @@ project(runner LANGUAGES CXX)
 #
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
+  "clipboard_images.cpp"
   "desktop_shell.cpp"
   "file_drop.cpp"
   "incoming_files.cpp"

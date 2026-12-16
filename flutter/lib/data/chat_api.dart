@@ -450,7 +450,7 @@ class ChatApi {
   Future<Message> send(Outgoing item) async => Message.fromJson(
     await _request(
       'POST',
-      '/conversations/${item.roomId}/messages',
+      '/conversations/${item.roomId}/messages${item.serverForward ? '/forward' : ''}',
       body: item.body,
     ),
   );

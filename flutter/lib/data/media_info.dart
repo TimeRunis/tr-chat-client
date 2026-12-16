@@ -4,13 +4,16 @@ import 'dart:ui' as ui;
 
 import 'package:mime/mime.dart';
 
+import '../domain/models.dart';
+
 typedef MediaInfo = ({String mime, bool animated});
 
 String mediaMime(String name, [List<int>? header]) {
+  if (isPhotoshopDocument(name)) return binaryMediaType;
   final type = lookupMimeType(name, headerBytes: header);
   return switch (type) {
     'image/apng' => 'image/png',
-    null => 'application/octet-stream',
+    null => binaryMediaType,
     _ => type,
   };
 }

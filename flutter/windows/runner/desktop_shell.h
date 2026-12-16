@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <string>
 
 class DesktopShell {
  public:
@@ -11,6 +12,10 @@ class DesktopShell {
   void Attach(HWND window);
   void Show();
   void SavePlacement() const;
+  static std::string CloseAction();
+  static bool SetCloseAction(const std::string& action);
+  static bool MinimizeToTray();
+  static bool SetMinimizeToTray(bool enabled);
   bool Hide();
   void Activate() const;
   void RequestExit();

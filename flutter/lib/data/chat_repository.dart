@@ -381,6 +381,7 @@ class ChatRepository {
         .toList();
     final saved = cache?.messages.put(t.room, items) ?? true;
     final hidden = cache?.workspace.hideRecalled(t.room, items) ?? true;
+    _index(t, items);
     for (final m in items) {
       _track(t, m);
       onChange?.call(t.room, m);

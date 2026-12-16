@@ -63,15 +63,9 @@ class AccountTheme extends StatelessWidget {
 }
 
 class Workspace extends StatefulWidget {
-  const Workspace(
-    this.chat, {
-    super.key,
-    required this.logout,
-    required this.onTheme,
-  });
+  const Workspace(this.chat, {super.key, required this.logout});
   final ChatController chat;
   final VoidCallback logout;
-  final ValueChanged<ThemeMode> onTheme;
   @override
   State<Workspace> createState() => _WorkspaceState();
 }
@@ -151,8 +145,7 @@ class _WorkspaceState extends State<Workspace> {
       final sidebar = Sidebar(
         chat,
         create: _create,
-        openAccount: () =>
-            AccountDrawer.show(context, chat, _logout, widget.onTheme),
+        openAccount: () => AccountDrawer.show(context, chat, _logout),
         collapse: wide ? _toggle : null,
         onOpen: (t, rect) {
           if (!MediaQuery.disableAnimationsOf(context) && chat.active != t) {

@@ -97,14 +97,17 @@ class _Accounts extends Fake implements AccountCaches {
 }
 
 void main() {
-  test('the media provider sorts Android pages by addition time then id', () {
+  test('recent media uses file dates before paging, ignoring rescan order', () {
     final android = MediaLibrary.recentOrder(android: true).childMap();
     expect(android['orderBy'], [
-      {'column': 'date_added', 'isAsc': false},
+      {'column': 'date_modified', 'isAsc': false},
+      {'column': 'datetaken', 'isAsc': false},
       {'column': '_id', 'isAsc': false},
     ]);
     final ios = MediaLibrary.recentOrder(android: false).childMap();
-    expect(ios['orderBy'], isEmpty);
+    expect(ios['orderBy'], [
+      {'column': 'creationDate', 'isAsc': false},
+    ]);
     expect(ios['needTitle'], true);
   });
 

@@ -2,10 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
 import 'package:dio/dio.dart' show CancelToken;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:path/path.dart' as p;
+import 'package:tr_chat/application/chat_controller.dart';
+import 'package:tr_chat/application/external_share.dart';
 import 'package:tr_chat/application/session_controller.dart';
 import 'package:tr_chat/data/attachment_cache.dart';
 import 'package:tr_chat/data/chat_api.dart';
@@ -106,6 +111,32 @@ void main() {
         throwsA(isA<ChatError>()),
       );
     }
+  });
+
+  test('Photoshop documents and undecodable images keep their bytes as files across retries', () async {
+    for (final name in ['图层.PSD', '大画布.psb', '无法解码.jpg']) {
+      final source = await File('${root.path}/$name')
+          .writeAsString('8BPS-opaque-document');
+      final staged = await LocalFiles.prepare(
+        source,
+        name,
+        compress: true,
+        mediaType: FileCategory.image,
+        thumbnail: Uint8List.fromList([1, 2]),
+        support: root,
+      );
+      final restored = PendingFile.fromJson(jsonDecode(jsonEncode(staged)));
+      for (final file in [staged, restored]) {
+        expect(file.name, name);
+        expect(file.mime, 'application/octet-stream');
+        expect(file.category, FileCategory.file);
+        expect(file.thumbnail, isNull);
+        expect(file.isAnimated, isFalse);
+        expect(await File(file.path).readAsBytes(), await source.readAsBytes());
+      }
+    }
+    const legacy = Attachment('a', '图层.psd', 123, 'image/vnd.adobe.photoshop');
+    expect(legacy.preview, '[文件] 图层.psd');
   });
 
   test('encode existing JPEG as WebP without changing source and allow byte-exact originals', () async {
@@ -264,6 +295,85 @@ void main() {
       await cache.reconcile([other]);
       expect(await cache.usage(), initial);
       expect(await cache.lookup(other, photo), isNull);
+    },
+  );
+
+  test(
+    'system sharing requires a complete local original and never fetches it',
+    () async {
+      final preview = PreviewApi();
+      final repo = ChatRepository(
+        preview,
+        me,
+        Outbox(MemoryStore(), 'external-share'),
+        cache: cache,
+      );
+      final t = repo.put(room)..merge([]);
+      final chat = ChatController(repo, () {});
+      addTearDown(chat.dispose);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('dev.fluttercommunity.plus/share');
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(paths, (_) async => root.path);
+      final shared = <Map>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final data = call.arguments as Map;
+        shared.add(data);
+        for (final path in data['paths'] ?? []) {
+          expect(await File(path).readAsString(), 'abc');
+        }
+        return 'ok';
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+        messenger.setMockMethodCallHandler(paths, null);
+      });
+      Future<bool> share(Attachment? file) => shareExternally(
+        chat,
+        t,
+        Message(
+          'id',
+          room.id,
+          '2',
+          'c',
+          file == null ? '正文' : '',
+          DateTime.now(),
+          1,
+          file: file,
+        ),
+        origin: const Rect.fromLTWH(5, 5, 20, 20),
+        active: () => true,
+      );
+      for (final file in [photo, video, document]) {
+        if (file != document) await cache.thumbnail(room, file);
+        final count = shared.length;
+        final downloads = api.downloads;
+        await expectLater(share(file), throwsA(isA<ChatError>()));
+        expect(api.downloads, downloads);
+        final original = await cache.original(room, file);
+        await original.writeAsString('x');
+        await expectLater(share(file), throwsA(isA<ChatError>()));
+        expect(shared, hasLength(count));
+        expect(api.downloads, downloads + 1);
+        await original.writeAsString('abc');
+        cache.localOnly = true;
+        expect(await share(file), isTrue);
+        expect(shared.last['text'] ?? '', isEmpty);
+        expect(shared.last['mimeTypes'], [file.mediaType]);
+        expect(
+          p.basename(shared.last['paths'].single),
+          LocalFiles.safeName(file.name),
+        );
+        expect(shared.last['paths'].single, isNot(original.path));
+        expect(await original.readAsString(), 'abc');
+        expect(api.downloads, downloads + 1);
+        cache.localOnly = false;
+      }
+      await share(null);
+      expect(shared.last['text'], '正文');
+      expect(shared.last['paths'] ?? [], isEmpty);
+      expect(shared.last['mimeTypes'] ?? [], isEmpty);
     },
   );
 

@@ -7,7 +7,21 @@
 namespace {
 constexpr wchar_t kSettings[] = L"Software\\TimeRunis\\TR Chat";
 constexpr wchar_t kPlacement[] = L"WindowPlacement";
+constexpr wchar_t kCloseAction[] = L"CloseAction";
+constexpr wchar_t kMinimizeToTray[] = L"MinimizeToTray";
 constexpr UINT kOpen = 1, kExit = 2;
+
+DWORD Preference(const wchar_t* name) {
+  DWORD value = 0;
+  DWORD size = sizeof(value);
+  return RegGetValueW(HKEY_CURRENT_USER, kSettings, name, RRF_RT_REG_DWORD,
+                      nullptr, &value, &size) == ERROR_SUCCESS ? value : 0;
+}
+
+bool SetPreference(const wchar_t* name, DWORD value) {
+  return RegSetKeyValueW(HKEY_CURRENT_USER, kSettings, name, REG_DWORD,
+                         &value, sizeof(value)) == ERROR_SUCCESS;
+}
 
 // WINDOWPLACEMENT uses workspace coordinates. Keep a restored window on
 // screen even after disconnecting a monitor or changing the taskbar layout.
@@ -29,6 +43,28 @@ bool FitToWorkArea(RECT& rect) {
   return true;
 }
 }  // namespace
+
+std::string DesktopShell::CloseAction() {
+  switch (Preference(kCloseAction)) {
+    case 1: return "tray";
+    case 2: return "quit";
+    default: return "ask";
+  }
+}
+
+bool DesktopShell::SetCloseAction(const std::string& action) {
+  if (action == "tray") return SetPreference(kCloseAction, 1);
+  if (action == "quit") return SetPreference(kCloseAction, 2);
+  return action == "ask" && SetPreference(kCloseAction, 0);
+}
+
+bool DesktopShell::MinimizeToTray() {
+  return Preference(kMinimizeToTray) == 1;
+}
+
+bool DesktopShell::SetMinimizeToTray(bool enabled) {
+  return SetPreference(kMinimizeToTray, enabled ? 1 : 0);
+}
 
 void DesktopShell::Attach(HWND window) {
   icon_.cbSize = sizeof(icon_);

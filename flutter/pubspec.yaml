@@ -1,7 +1,7 @@
 name: tr_chat
 description: "TR Chat 原生聊天客户端"
 publish_to: 'none'
-version: 1.1.1+5
+version: 1.1.2+6
 
 environment:
   sdk: ^3.14.2
@@ -34,6 +34,7 @@ dependencies:
   lucide_icons_flutter: ^3.1.0
   sqlite3: ^3.9.3
   flutter_local_notifications: 22.3.3
+  share_plus: ^13.3.1
 
 dev_dependencies:
   flutter_test:

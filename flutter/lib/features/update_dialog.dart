@@ -1,11 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../application/update_schedule.dart';
 import '../data/app_update.dart';
-import '../data/device_store.dart';
 import '../data/windows_update.dart';
 import '../ui/file_card.dart';
 import '../ui/theme.dart';
@@ -15,42 +16,99 @@ class UpdateCheck extends StatefulWidget {
   const UpdateCheck({
     super.key,
     required this.child,
-    required this.store,
+    required this.schedule,
     this.proxy,
     this.readVersion = readInstalledVersion,
   });
   final Widget child;
-  final DeviceStore store;
+  final UpdateSchedule schedule;
   final Uri? proxy;
   final Future<String> Function() readVersion;
   @override
   State<UpdateCheck> createState() => _UpdateCheckState();
 }
 
-class _UpdateCheckState extends State<UpdateCheck> {
+class _UpdateCheckState extends State<UpdateCheck> with WidgetsBindingObserver {
+  Timer? timer;
+  bool checking = false;
+  bool foreground = true;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => check());
+    WidgetsBinding.instance.addObserver(this);
+    widget.schedule.addListener(plan);
+    WidgetsBinding.instance.addPostFrameCallback((_) => refresh());
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    widget.schedule.removeListener(plan);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive) return;
+    foreground = state == AppLifecycleState.resumed;
+    timer?.cancel();
+    if (foreground) refresh();
+  }
+
+  Future<void> refresh() async {
+    if (!mounted || !foreground || checking) return;
+    try {
+      await widget.schedule.load();
+    } catch (_) {
+      // Never assume automatic checks are enabled when preferences are unavailable.
+    }
+  }
+
+  void plan() {
+    timer?.cancel();
+    if (!mounted || !foreground || checking) return;
+    final delay = widget.schedule.remaining(DateTime.now());
+    if (delay == null) return;
+    if (delay == Duration.zero) {
+      check();
+    } else {
+      timer = Timer(delay, refresh);
+    }
   }
 
   Future<void> check() async {
-    if (!mounted) return;
+    if (ModalRoute.isCurrentOf(context) != true) {
+      timer = Timer(const Duration(minutes: 5), refresh);
+      return;
+    }
+    checking = true;
     final client = UpdateService(widget.proxy, readVersion: widget.readVersion);
     try {
-      const key = 'update.checked';
-      final last = DateTime.tryParse(await widget.store.read(key) ?? '');
-      if (last != null && DateTime.now().difference(last).inHours < 12) return;
       final update = await client.check();
-      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      if (!mounted ||
+          !foreground ||
+          widget.schedule.remaining(DateTime.now()) != Duration.zero ||
+          ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
       if (update != null) {
         UpdateDialog.show(context, widget.proxy, release: update);
       }
-      await widget.store.write(key, DateTime.now().toUtc().toIso8601String());
+      await widget.schedule.recordSuccess();
     } catch (_) {
       // A failed background check must not interrupt login or offline use.
     } finally {
       client.close();
+      checking = false;
+      if (mounted && foreground) {
+        if (widget.schedule.remaining(DateTime.now()) == Duration.zero) {
+          timer = Timer(const Duration(hours: 1), refresh);
+        } else {
+          plan();
+        }
+      }
     }
   }
 
@@ -63,19 +121,22 @@ class UpdateDialog extends StatefulWidget {
     this.proxy,
     this.release, {
     super.key,
+    this.schedule,
     this.readVersion = readInstalledVersion,
   });
   final Uri? proxy;
   final AppUpdate? release;
+  final UpdateSchedule? schedule;
   final Future<String> Function() readVersion;
   static Future<void> show(
     BuildContext context,
     Uri? proxy, {
     AppUpdate? release,
+    UpdateSchedule? schedule,
   }) => showDialog<void>(
     context: context,
     animationStyle: context.dialogMotion,
-    builder: (_) => UpdateDialog(proxy, release),
+    builder: (_) => UpdateDialog(proxy, release, schedule: schedule),
   );
   @override
   State<UpdateDialog> createState() => _UpdateDialogState();
@@ -107,6 +168,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     });
     try {
       release = await service.check();
+      if (mounted) await widget.schedule?.recordSuccess();
     } on VersionUnavailable {
       error = '无法读取当前版本，暂时无法检查更新。';
     } catch (_) {

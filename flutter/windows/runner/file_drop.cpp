@@ -82,15 +82,8 @@ HRESULT FileDrop::Drop(IDataObject* data, DWORD keys, POINTL point,
   STGMEDIUM medium{};
   if (FAILED(data->GetData(&format, &medium))) return S_OK;
   const auto drop = reinterpret_cast<HDROP>(medium.hGlobal);
-  const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
   EncodableList paths;
-  for (UINT i = 0; i < count; ++i) {
-    const UINT size = DragQueryFileW(drop, i, nullptr, 0);
-    std::wstring name(size + 1, L'\0');
-    if (size && DragQueryFileW(drop, i, name.data(), size + 1) == size) {
-      paths.emplace_back(Utf8FromUtf16(name.c_str()));
-    }
-  }
+  for (const auto& path : FileDropPaths(drop)) paths.emplace_back(path);
   ReleaseStgMedium(&medium);
   if (!paths.empty()) {
     *effect = DROPEFFECT_COPY;

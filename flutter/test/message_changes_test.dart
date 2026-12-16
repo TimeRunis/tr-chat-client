@@ -52,6 +52,48 @@ class _Changes extends PreviewApi {
 }
 
 void main() {
+  test(
+    'forwarding checks both conversations, message version and delivery',
+    () async {
+      final api = PreviewApi()..populate();
+      final repo = ChatRepository(api, me, Outbox(MemoryStore(), 'forward'));
+      await repo.refresh();
+      final chat = ChatController(repo, () {});
+      addTearDown(chat.dispose);
+      final source = repo.rooms['1']!;
+      final target = repo.rooms['2']!..draft = '草稿';
+      final original = version(1, 0);
+      source.merge([original]);
+      final edited = source.applyVersion(version(1, 1));
+      await expectLater(
+        chat.forwardMessage(source, original, target),
+        throwsA(isA<ChatError>()),
+      );
+      final blocked = repo.rooms['4']!;
+      blocked.room = blocked.room.asReadOnly();
+      expect(blocked.room.readOnly, isTrue);
+      await expectLater(
+        chat.forwardMessage(source, edited, blocked),
+        throwsA(isA<ChatError>()),
+      );
+      expect(repo.outbox.items, isEmpty);
+      api.fail = true;
+      await expectLater(
+        chat.forwardMessage(source, edited, target),
+        throwsA(isA<ChatError>()),
+      );
+      expect(target.pending.single.state, Delivery.failed);
+      expect(target.pending.single.text, edited.text);
+      expect(target.draft, '草稿');
+      source.applyVersion(version(1, 2, recall: true));
+      await expectLater(
+        chat.forwardMessage(source, edited, target),
+        throwsA(isA<ChatError>()),
+      );
+      expect(api.posted, hasLength(1));
+    },
+  );
+
   test('v10 HTTP messages use server IDs, decimal versions, membership and paginated cursor', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final api = ChatApi(Uri.parse('http://127.0.0.1:${server.port}'), 'test');

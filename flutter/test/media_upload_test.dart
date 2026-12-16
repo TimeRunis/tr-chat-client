@@ -101,7 +101,7 @@ void main() {
         theme: const Palette(false).theme,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh', 'CN')],
-        home: Workspace(chat, logout: () {}, onTheme: (_) {}),
+        home: Workspace(chat, logout: () {}),
       ),
     );
     await tester.tap(find.text('设计小组'));

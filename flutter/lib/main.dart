@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'application/session_controller.dart';
+import 'application/update_schedule.dart';
 import 'application/incoming_files.dart';
 import 'features/chat/incoming_files.dart';
 import 'application/background_refresh.dart';
@@ -53,22 +54,8 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
     windows: windows,
   );
   final messenger = GlobalKey<ScaffoldMessengerState>();
+  late final loginUpdates = UpdateSchedule(session.store);
   final inbox = IncomingFiles();
-
-  Future<void> changeTheme(ThemeMode mode) async {
-    final chat = session.chat;
-    if (chat == null) return;
-    try {
-      await chat.appearance.setMode(mode);
-      if (mounted && session.chat == chat) setState(() {});
-    } catch (_) {
-      if (mounted && session.chat == chat) {
-        messenger.currentState?.showSnackBar(
-          const SnackBar(content: Text('无法保存外观，请重试')),
-        );
-      }
-    }
-  }
 
   @override
   void initState() {
@@ -128,16 +115,12 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
             ? const Scaffold(body: Busy())
             : UpdateCheck(
                 proxy: session.network.proxy,
-                store: session.store,
+                schedule: chat?.updates ?? loginUpdates,
                 child: IncomingFileHost(
                   inbox,
                   chat,
                   child: chat != null
-                      ? Workspace(
-                          chat,
-                          logout: session.signOut,
-                          onTheme: changeTheme,
-                        )
+                      ? Workspace(chat, logout: session.signOut)
                       : LoginPage(session),
                 ),
               ),

@@ -10,9 +10,11 @@ import '../../ui/controls.dart';
 import '../../ui/bubble_menu.dart';
 import '../../ui/motion.dart';
 import '../../ui/theme.dart';
+import 'forward_message.dart';
 
 enum _Action {
   copy('复制', LucideIcons.copy),
+  forward('转发', LucideIcons.forward),
   edit('编辑', LucideIcons.pencil),
   recall('撤回', LucideIcons.undo2);
 
@@ -29,6 +31,7 @@ class MessageActions {
 
   List<_Action> get _actions => [
     if (message.file == null) _Action.copy,
+    if (chat.forwardError(timeline, message) == null) _Action.forward,
     if (chat.canSend(timeline) && !timeline.isRecalled(message.id)) ...[
       if (message.editableBy(chat.me.id)) _Action.edit,
       if (timeline.canRecall(message, chat.me.id)) _Action.recall,
@@ -46,6 +49,7 @@ class MessageActions {
           if (action != _Action.copy || !selected)
             _item(action, () {
               state.hideToolbar();
+              if (action == _Action.forward) state.widget.focusNode.unfocus();
               _run(state.context, action);
             }),
       ],
@@ -90,6 +94,8 @@ class MessageActions {
     switch (action) {
       case _Action.copy:
         await Clipboard.setData(ClipboardData(text: current.text));
+      case _Action.forward:
+        await showForwardMessage(context, chat, timeline, current);
       case _Action.edit:
         await showDialog<void>(
           context: context,

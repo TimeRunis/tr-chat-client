@@ -12,6 +12,7 @@ class Composer extends StatefulWidget {
     required this.controller,
     required this.focus,
     this.attach,
+    this.pasteImages,
     this.expanded = false,
     required this.onChanged,
     required this.submit,
@@ -20,6 +21,7 @@ class Composer extends StatefulWidget {
   final TextEditingController controller;
   final FocusNode focus;
   final VoidCallback? attach;
+  final Future<bool> Function()? pasteImages;
   final bool expanded;
   final ValueChanged<String> onChanged;
   final bool Function(String) submit;
@@ -31,6 +33,34 @@ class Composer extends StatefulWidget {
 class _ComposerState extends State<Composer> {
   TextEditingController get _text => widget.controller;
   FocusNode get _focus => widget.focus;
+  Future<void> _paste(VoidCallback pasteText) async {
+    final handled = await widget.pasteImages!();
+    if (!handled && mounted && _focus.hasFocus) pasteText();
+  }
+
+  Widget _pasteMenu(BuildContext context, EditableTextState editor) {
+    final items = editor.contextMenuButtonItems;
+    final index = items.indexWhere(
+      (item) => item.type == ContextMenuButtonType.paste,
+    );
+    final paste = ContextMenuButtonItem(
+      type: ContextMenuButtonType.paste,
+      onPressed: () {
+        editor.hideToolbar();
+        _paste(() => editor.pasteText(SelectionChangedCause.toolbar));
+      },
+    );
+    if (index < 0) {
+      items.insert(0, paste);
+    } else {
+      items[index] = paste;
+    }
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: editor.contextMenuAnchors,
+      buttonItems: items,
+    );
+  }
+
   void _send() {
     if (_text.text.trim().isEmpty) return;
     if (widget.submit(_text.text)) {
@@ -74,6 +104,15 @@ class _ComposerState extends State<Composer> {
             Expanded(
               child: Focus(
                 onKeyEvent: (node, event) {
+                  // A held paste shortcut must not send the same batch again.
+                  if (widget.pasteImages != null &&
+                      event is KeyRepeatEvent &&
+                      ((event.logicalKey == LogicalKeyboardKey.keyV &&
+                              HardwareKeyboard.instance.isControlPressed) ||
+                          (event.logicalKey == LogicalKeyboardKey.insert &&
+                              HardwareKeyboard.instance.isShiftPressed))) {
+                    return KeyEventResult.handled;
+                  }
                   if (widget.enterToSend &&
                       event.logicalKey == LogicalKeyboardKey.enter &&
                       !HardwareKeyboard.instance.isShiftPressed &&
@@ -83,26 +122,35 @@ class _ComposerState extends State<Composer> {
                   }
                   return KeyEventResult.ignored;
                 },
-                child: TextField(
-                  controller: _text,
-                  focusNode: _focus,
-                  keyboardType: TextInputType.multiline,
-                  textInputAction: TextInputAction.newline,
-                  minLines: 1,
-                  maxLines: 6,
-                  onChanged: widget.onChanged,
-                  decoration:
-                      InputDecoration.collapsed(
-                        hintText: windows ? '输入消息或拖入文件…' : '输入消息…',
-                      ).copyWith(
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 11,
+                child: Actions(
+                  actions: {
+                    if (widget.pasteImages != null)
+                      PasteTextIntent: _PasteAction(_paste),
+                  },
+                  child: TextField(
+                    contextMenuBuilder: widget.pasteImages == null
+                        ? const TextField().contextMenuBuilder
+                        : _pasteMenu,
+                    controller: _text,
+                    focusNode: _focus,
+                    keyboardType: TextInputType.multiline,
+                    textInputAction: TextInputAction.newline,
+                    minLines: 1,
+                    maxLines: 6,
+                    onChanged: widget.onChanged,
+                    decoration:
+                        InputDecoration.collapsed(
+                          hintText: windows ? '输入消息或拖入文件…' : '输入消息…',
+                        ).copyWith(
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 11,
+                          ),
+                          isCollapsed: false,
+                          filled: false,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
                         ),
-                        isCollapsed: false,
-                        filled: false,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                      ),
+                  ),
                 ),
               ),
             ),
@@ -153,6 +201,18 @@ class _ComposerState extends State<Composer> {
         ),
       ),
     );
+  }
+}
+
+class _PasteAction extends Action<PasteTextIntent> {
+  _PasteAction(this.paste);
+  final Future<void> Function(VoidCallback) paste;
+
+  @override
+  void invoke(PasteTextIntent intent) {
+    // Flutter only exposes its standard action during the synchronous call.
+    final fallback = callingAction;
+    paste(() => fallback?.invoke(intent));
   }
 }
 

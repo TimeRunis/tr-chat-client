@@ -6,6 +6,29 @@ import 'package:material_ui/material_ui.dart';
 import '../ui/window_frame.dart';
 import '../ui/controls.dart';
 
+class WindowPreferences {
+  const WindowPreferences(this.close, this.minimizeToTray);
+  final WindowCloseAction close;
+  final bool minimizeToTray;
+
+  static Future<WindowPreferences> read() async {
+    final values = await DesktopWindow.channel.invokeMapMethod<String, Object>(
+      'windowPreferences',
+    );
+    return WindowPreferences(
+      WindowCloseAction.values.asNameMap()[values?['close']] ??
+          WindowCloseAction.ask,
+      values?['minimizeToTray'] == true,
+    );
+  }
+
+  static Future<void> setClose(WindowCloseAction action) =>
+      DesktopWindow.channel.invokeMethod<void>('setCloseAction', action.name);
+
+  static Future<void> setMinimize(bool tray) =>
+      DesktopWindow.channel.invokeMethod<void>('setMinimizeToTray', tray);
+}
+
 class DesktopWindow extends StatefulWidget {
   const DesktopWindow(this.child, {required this.navigator, super.key});
   final Widget child;
@@ -41,12 +64,34 @@ class _DesktopWindowState extends State<DesktopWindow> {
     if (asking || root == null) return;
     asking = true;
     try {
-      final choice = await showPanel<WindowCloseAction>(
-        context: root,
-        builder: (_) => const WindowCloseDialog(),
-      );
-      if (!mounted || choice == null) return;
-      if (choice == WindowCloseAction.quit) {
+      var action = WindowCloseAction.ask;
+      try {
+        action = (await WindowPreferences.read()).close;
+      } on PlatformException {
+        // Keep the close prompt available when preferences cannot be read.
+      }
+      if (!mounted || !root.mounted) return;
+      if (action == WindowCloseAction.ask) {
+        final choice = await showPanel<WindowCloseChoice>(
+          context: root,
+          builder: (_) => const WindowCloseDialog(),
+        );
+        if (!mounted || choice == null) return;
+        action = choice.action;
+        if (choice.remember) {
+          try {
+            await WindowPreferences.setClose(action);
+          } on PlatformException {
+            if (mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(const SnackBar(content: Text('无法保存关闭偏好，请重试')));
+            }
+            return;
+          }
+        }
+      }
+      if (!mounted) return;
+      if (action == WindowCloseAction.quit) {
         await channel.invokeMethod<void>('quit');
       } else if (await channel.invokeMethod<bool>('hide') != true && mounted) {
         ScaffoldMessenger.of(context)

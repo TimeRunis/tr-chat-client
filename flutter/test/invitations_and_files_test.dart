@@ -71,6 +71,53 @@ void main() {
     return PendingFile(file.path, attachment.name, 5, ChatApi.newId());
   }
 
+  test(
+    'attachment forward sends only source ID, target membership and retry ID',
+    () async {
+      final source = Message(
+        'm',
+        '2',
+        '4',
+        'source',
+        '',
+        DateTime.now(),
+        9,
+        file: attachment,
+      );
+      final item = Outgoing(
+        t.room.id,
+        t.room.membership,
+        ChatApi.newId(),
+        '',
+        DateTime.now(),
+        forward: PendingForward(source, 'source-membership'),
+      );
+      mock((r) async {
+        expect(await read(r), {
+          'clientMessageId': item.clientId,
+          'membershipId': t.room.membership,
+          'sourceFileId': attachment.id,
+        });
+        return {
+          'conversationId': t.room.id,
+          'messageId': '101',
+          'seq': '1',
+          'type': 'file',
+          'senderId': me.id,
+          'clientMessageId': item.clientId,
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+          'file': {...attachment.toJson(), 'fileId': '43'},
+        };
+      });
+      final restored = Outgoing.fromJson(jsonDecode(jsonEncode(item)));
+      expect(restored.forward!.membership, 'source-membership');
+      expect(restored.forward!.messageId, source.id);
+      expect(restored.forward!.file.name, attachment.name);
+      expect((await api.send(restored)).file!.id, '43');
+      expect(calls, ['POST /conversations/1/messages/forward']);
+    },
+  );
+
   test('HTTP requests use exclusive bounds and the exact gap length', () async {
     final queries = <Map<String, String>>[];
     mock((r) async {
@@ -232,6 +279,77 @@ void main() {
       {'membershipId': 'a'},
     ]);
   });
+
+  for (final legacy in [false, true]) {
+    test(
+      'PSD upload uses a generic file type and stable message ID (legacy: $legacy)',
+      () async {
+        const name = '稿件.PSD';
+        const doc = Attachment('43', name, 5, 'application/octet-stream');
+        final source = await File('${temp.path}/$name').writeAsString('8BPS!');
+        final picked = legacy
+            ? PendingFile(
+                source.path,
+                name,
+                5,
+                'old',
+                attempted: true,
+                mime: 'image/vnd.adobe.photoshop',
+              )
+            : PendingFile(source.path, name, 5, ChatApi.newId());
+        final id = picked.uploadId;
+        final item = Outgoing(
+          '1',
+          'a',
+          'stable',
+          '',
+          DateTime.now(),
+          file: picked,
+        );
+        chat.repo.outbox.items[item.clientId] = item;
+        t.pending.add(item);
+        mock((r) async {
+          if (r.uri.path.endsWith('/uploads')) {
+            final body = await read(r);
+            expect(body['clientUploadId'], legacy ? isNot(id) : id);
+            expect(body['mediaType'], 'application/octet-stream');
+            expect(body['isAnimated'], false);
+            expect(body['name'], name);
+            return {
+              'state': 'uploading',
+              'method': 'PUT',
+              'transferMode': 'proxy',
+              'chunkSize': '5',
+              'offset': '0',
+              'uploadUrl':
+                  '/api/v1/conversations/1/uploads/${picked.uploadId}/content/task',
+            };
+          }
+          if (r.method == 'PUT') {
+            expect(await utf8.decoder.bind(r).join(), '8BPS!');
+            return {...doc.toJson(), 'state': 'ready'};
+          }
+          final message = await read(r);
+          expect(message['clientMessageId'], 'stable');
+          expect(message['fileId'], '43');
+          return {
+            'messageId': '11',
+            'conversationId': '1',
+            'senderId': me.id,
+            'clientMessageId': 'stable',
+            'seq': '1',
+            'createdAt': DateTime.now().toIso8601String(),
+            'type': 'file',
+            'file': doc.toJson(),
+          };
+        });
+        await chat.deliver(t, item);
+        expect(t.pending, isEmpty);
+        expect(t.messages.single.preview, '[文件] 稿件.PSD');
+        expect(await source.readAsString(), '8BPS!');
+      },
+    );
+  }
 
   test('proxy upload, 202 offset, file binding, thumbnail and authenticated download', () async {
     final picked = await pick();
