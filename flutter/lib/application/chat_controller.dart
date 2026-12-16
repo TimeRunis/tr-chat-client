@@ -261,6 +261,7 @@ class ChatController extends ChangeNotifier {
       }
       if (active case final t?) alerts.dismiss(t.room);
     } else {
+      alerts.banner = null;
       unawaited(alerts.checkpoint());
       if (!alerts.canRun) {
         _reconnect?.cancel();

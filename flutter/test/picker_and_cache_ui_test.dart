@@ -97,6 +97,17 @@ class _Accounts extends Fake implements AccountCaches {
 }
 
 void main() {
+  test('the media provider sorts Android pages by addition time then id', () {
+    final android = MediaLibrary.recentOrder(android: true).childMap();
+    expect(android['orderBy'], [
+      {'column': 'date_added', 'isAsc': false},
+      {'column': '_id', 'isAsc': false},
+    ]);
+    final ios = MediaLibrary.recentOrder(android: false).childMap();
+    expect(ios['orderBy'], isEmpty);
+    expect(ios['needTitle'], true);
+  });
+
   Future<void> dragThumb(WidgetTester tester) async {
     final area = tester.getRect(find.byType(FastScrollView));
     final thumb = tester.widget<RawScrollbar>(find.byType(RawScrollbar));

@@ -98,8 +98,10 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
     listenable: session,
     builder: (context, _) {
       final chat = session.chat;
+      final navigator = GlobalObjectKey<NavigatorState>(chat ?? session);
       return MaterialApp(
         key: ObjectKey(chat),
+        navigatorKey: navigator,
         scaffoldMessengerKey: messenger,
         title: 'TR Chat',
         builder: (context, child) => Actions(
@@ -113,8 +115,8 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
                 ),
           },
           child: chat == null
-              ? DesktopWindow.wrap(context, child)
-              : AccountTheme(chat, child: DesktopWindow.wrap(context, child)),
+              ? DesktopWindow.wrap(navigator, child)
+              : AccountTheme(chat, child: DesktopWindow.wrap(navigator, child)),
         ),
         debugShowCheckedModeBanner: false,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,

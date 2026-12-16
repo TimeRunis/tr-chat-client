@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "win32_window.h"
+#include "desktop_shell.h"
 #include "file_drop.h"
 #include "incoming_files.h"
 
@@ -36,6 +37,7 @@ class FlutterWindow : public Win32Window {
   Microsoft::WRL::ComPtr<FileDrop> file_drop_;
   std::unique_ptr<IncomingFiles> incoming_;
   bool maximized_ = false;
+  DesktopShell shell_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

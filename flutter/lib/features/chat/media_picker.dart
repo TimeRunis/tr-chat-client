@@ -52,12 +52,17 @@ Future<Uint8List?> pickAvatar(
 }
 
 class MediaPicker extends StatefulWidget {
-  const MediaPicker(this.destination, {super.key, this.library})
-    : avatar = false;
+  const MediaPicker(
+    this.destination, {
+    super.key,
+    this.library,
+    this.autoplay = true,
+  }) : avatar = false;
   const MediaPicker.avatar({super.key, this.library})
     : destination = '',
+      autoplay = false,
       avatar = true;
-  final bool avatar;
+  final bool avatar, autoplay;
   final String destination;
   final MediaLibrary? library;
   @override
@@ -157,7 +162,7 @@ class _MediaPickerState extends State<MediaPicker> with WidgetsBindingObserver {
         if (widget.avatar && item.video) return const SizedBox.shrink();
         return MediaTile(
           key: ValueKey(item.id),
-          preview: _Preview(item),
+          preview: _Preview(item, autoplay: widget.autoplay),
           video: item.video,
           seconds: item.seconds,
           order: widget.avatar
@@ -365,14 +370,16 @@ class _MediaPickerState extends State<MediaPicker> with WidgetsBindingObserver {
 }
 
 class _Preview extends StatefulWidget {
-  const _Preview(this.item);
+  const _Preview(this.item, {required this.autoplay});
   final LocalMedia item;
+  final bool autoplay;
   @override
   State<_Preview> createState() => _PreviewState();
 }
 
 class _PreviewState extends State<_Preview> {
   late final bytes = widget.item.thumbnail();
+  late final animation = widget.item.animatedSource();
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
@@ -380,7 +387,7 @@ class _PreviewState extends State<_Preview> {
       item.video ? LucideIcons.video : LucideIcons.image,
       color: context.ui.muted,
     );
-    return FutureBuilder(
+    final still = FutureBuilder(
       future: bytes,
       builder: (_, result) => result.data == null
           ? icon
@@ -389,6 +396,47 @@ class _PreviewState extends State<_Preview> {
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => icon,
             ),
+    );
+    if (item.video) return still;
+    return FutureBuilder(
+      future: animation,
+      builder: (_, result) {
+        final file = result.data;
+        if (file == null) return still;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            if (widget.autoplay)
+              Image.file(
+                file,
+                fit: BoxFit.cover,
+                cacheWidth: 360,
+                frameBuilder: (_, child, frame, _) =>
+                    frame == null ? still : child,
+                errorBuilder: (_, _, _) => still,
+              )
+            else
+              still,
+            Positioned(
+              left: 6,
+              bottom: 6,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                  child: Text(
+                    '动图',
+                    style: TextStyle(color: Colors.white, fontSize: 11),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -31,8 +31,10 @@ class AttachmentView extends StatefulWidget {
     this.messageId,
     this.downloadOnly = false,
     this.previewOnly = false,
+    this.onPreviewStatus,
   });
   final ValueChanged<bool>? onZoom;
+  final ValueChanged<bool>? onPreviewStatus;
   final Object? heroTag;
   final String? messageId;
   final bool downloadOnly, previewOnly;
@@ -74,7 +76,10 @@ class AttachmentViewState extends State<AttachmentView> {
   @override
   void didUpdateWidget(AttachmentView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!expired && oldWidget.previewOnly && !widget.previewOnly) {
+    if (!expired &&
+        local == null &&
+        oldWidget.previewOnly &&
+        !widget.previewOnly) {
       token?.cancel();
       fetch();
     }
@@ -198,6 +203,16 @@ class AttachmentViewState extends State<AttachmentView> {
       }
 
       if (widget.previewOnly) {
+        final cached = await widget.chat.repo.cache?.lookup(
+          widget.timeline.room,
+          file,
+        );
+        if (!mounted || cancel.isCancelled || expired) return;
+        widget.onPreviewStatus?.call(cached == null);
+        if (cached != null) {
+          setState(() => local = cached);
+          return;
+        }
         final bytes =
             widget.chat.repo.sentPreview(file) ??
             await widget.chat.thumbnail(widget.timeline, file, cancel);
@@ -231,7 +246,7 @@ class AttachmentViewState extends State<AttachmentView> {
 
   Future<void> save() async {
     if (saving || expired) return;
-    if (streaming || widget.previewOnly) {
+    if (streaming || (widget.previewOnly && local == null)) {
       setState(() => saving = true);
       await Navigator.push(
         context,
@@ -245,7 +260,13 @@ class AttachmentViewState extends State<AttachmentView> {
           ),
         ),
       );
-      if (mounted) setState(() => saving = false);
+      if (mounted) {
+        setState(() => saving = false);
+        if (widget.previewOnly && persistent && !expired) {
+          token?.cancel();
+          await fetch();
+        }
+      }
       return;
     }
     if (local == null) {

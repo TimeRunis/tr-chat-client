@@ -161,7 +161,15 @@ class _ThumbnailState extends State<Thumbnail> {
       if (request.isCancelled || !mounted || !chat.repo.owns(t)) return;
       if (chat.repo.cache != null) {
         try {
-          final source = await chat.original(t, file, (_) {});
+          final source = file.previewOnly
+              ? await chat.repo.cache!.lookup(t.room, file)
+              : await chat.original(t, file, (_) {});
+          if (request.isCancelled || !mounted) return;
+          if (source == null) {
+            setState(() => missing = true);
+            _retryOnline();
+            return;
+          }
           final still = file.isAnimated
               ? await localThumbnail(source, video: false)
               : null;

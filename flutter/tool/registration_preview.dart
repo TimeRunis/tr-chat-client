@@ -32,9 +32,11 @@ void main() async {
   );
   await session.restore();
   session.address = 'https://chat.example.org';
+  final navigator = GlobalKey<NavigatorState>();
   runApp(
     MaterialApp(
-      builder: DesktopWindow.wrap,
+      navigatorKey: navigator,
+      builder: (_, child) => DesktopWindow.wrap(navigator, child),
       debugShowCheckedModeBanner: false,
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('zh', 'CN')],

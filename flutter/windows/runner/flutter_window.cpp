@@ -15,6 +15,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  shell_.Attach(GetHandle());
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -39,8 +40,12 @@ bool FlutterWindow::OnCreate() {
       return;
     }
     if (method == "activate") {
-      if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-      SetForegroundWindow(hwnd);
+      shell_.Activate();
+    } else if (method == "hide") {
+      result->Success(flutter::EncodableValue(shell_.Hide()));
+      return;
+    } else if (method == "quit") {
+      shell_.RequestExit();
     } else if (method == "minimize") {
       PostMessage(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
     } else if (method == "toggle") {
@@ -62,7 +67,7 @@ bool FlutterWindow::OnCreate() {
   }
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    shell_.Show();
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -74,6 +79,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  shell_.Detach();
   incoming_.reset();
   if (file_drop_) {
     RevokeDragDrop(file_drop_->view());
@@ -94,6 +100,23 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_CLOSE && window_channel_ && !shell_.exiting()) {
+    shell_.Activate();
+    window_channel_->InvokeMethod("requestClose", nullptr);
+    return 0;
+  }
+  if (message == WM_EXITSIZEMOVE || message == WM_CLOSE ||
+      message == WM_QUERYENDSESSION) {
+    shell_.SavePlacement();
+  }
+  if (message == DesktopShell::kTrayMessage) {
+    shell_.TrayEvent(lparam);
+    return 0;
+  }
+  if (shell_.taskbar_created && message == shell_.taskbar_created && window_channel_) {
+    shell_.RefreshTray();
+    return 0;
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -106,8 +129,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_COPYDATA:
-      return incoming_ && incoming_->Receive(
-          reinterpret_cast<const COPYDATASTRUCT*>(lparam));
+      if (!incoming_ || !incoming_->Receive(
+          reinterpret_cast<const COPYDATASTRUCT*>(lparam))) return FALSE;
+      shell_.Activate();
+      return TRUE;
     case WM_SIZE:
       if (window_channel_ && wparam != SIZE_MINIMIZED &&
           maximized_ != (wparam == SIZE_MAXIMIZED)) {

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
@@ -6,6 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart'
     show MethodCall, MethodChannel, SystemChannels;
 import 'package:tr_chat/application/performance.dart';
+import 'package:tr_chat/application/desktop_window.dart';
+import 'package:tr_chat/data/attachment_cache.dart';
+import 'package:tr_chat/domain/timeline.dart';
+import 'package:tr_chat/domain/alerts.dart';
+import 'package:tr_chat/ui/message_banner.dart';
+import 'package:tr_chat/ui/zoom_image.dart';
 import 'package:tr_chat/application/incoming_files.dart';
 import 'package:tr_chat/features/chat/incoming_files.dart';
 import 'package:tr_chat/ui/color_picker.dart';
@@ -45,6 +52,34 @@ import 'support/fixtures.dart';
 class _OfflineApi extends PreviewApi {
   @override
   Future<Person> identity() async => throw const ChatError('offline');
+}
+
+class _GalleryCache extends AttachmentCache {
+  _GalleryCache(this.photo, this.bytes) : super.forCleanup(photo.parent);
+  final File photo;
+  final Uint8List bytes;
+  int downloads = 0;
+
+  @override
+  Future<File?> lookup(
+    Conversation room,
+    Attachment file, {
+    bool thumb = false,
+  }) async => file.id == 'cached' ? photo : null;
+
+  @override
+  Future<Uint8List> thumbnail(Conversation room, Attachment file) async =>
+      bytes;
+
+  @override
+  Future<File> original(
+    Conversation room,
+    Attachment file, {
+    void Function(double)? progress,
+  }) async {
+    downloads++;
+    return photo;
+  }
 }
 
 Future<ChatController> workspace(WidgetTester tester, Size size) async {
@@ -749,6 +784,61 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
+  testWidgets(
+    'cached large photo opens from disk and the next missing photo stays opt-in',
+    (tester) async {
+      final image = File('tool/media/flutter_assets/preview/gecko-320-213.jpg');
+      final cache = _GalleryCache(
+        image,
+        (await tester.runAsync(image.readAsBytes))!,
+      );
+      final repo = ChatRepository(
+        PreviewApi(),
+        me,
+        Outbox(MemoryStore(), 'gallery'),
+        cache: cache,
+      );
+      final t = Timeline(Conversation.fromJson(summary()));
+      repo.rooms[t.room.id] = t;
+      final chat = ChatController(repo, () {});
+      addTearDown(chat.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: const Palette(false).theme,
+          home: ImageGallery(
+            chat,
+            t,
+            [
+              for (final id in ['cached', 'uncached'])
+                (
+                  messageId: id,
+                  file: Attachment(
+                    id,
+                    'photo.jpg',
+                    6 * 1024 * 1024,
+                    'image/jpeg',
+                  ),
+                ),
+            ],
+            initialIndex: 0,
+            fromFiles: false,
+            showGrid: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      final view = find.byType(AttachmentView);
+      expect(tester.widget<AttachmentView>(view).previewOnly, isFalse);
+      expect(tester.state<AttachmentViewState>(view).local, same(image));
+      expect(find.textContaining('显示原图'), findsNothing);
+      await tester.tap(find.byType(Thumbnail).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.text('显示原图  6.0 MiB'), findsOneWidget);
+      expect(cache.downloads, 0);
+    },
+  );
+
   testWidgets('large gallery originals are opt-in separately per photo', (
     tester,
   ) async {
@@ -787,16 +877,16 @@ void main() {
       isTrue,
     );
     expect(
-      tester.getCenter(find.text('显示原图')).dy,
+      tester.getCenter(find.text('显示原图  5.0 MiB')).dy,
       lessThan(tester.getCenter(find.byType(Thumbnail).first).dy),
     );
-    await tester.tap(find.text('显示原图'));
+    await tester.tap(find.text('显示原图  5.0 MiB'));
     await tester.pump();
-    expect(find.text('显示原图'), findsNothing);
+    expect(find.textContaining('显示原图'), findsNothing);
     await tester.tap(find.byType(Thumbnail).last);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('显示原图'), findsOneWidget);
+    expect(find.text('显示原图  5.0 MiB'), findsOneWidget);
     expect(find.text('2 / 2'), findsOneWidget);
   });
   testWidgets(
@@ -1128,6 +1218,46 @@ void main() {
     await other.restore();
     expect(other.colors, isEmpty);
   });
+  testWidgets(
+    'Windows close requests show one dialog and dispatch hide or quit',
+    (tester) async {
+      const channel = DesktopWindow.channel;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final actions = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'maximized') return false;
+        actions.add(call.method);
+        return call.method == 'hide' ? true : null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: const Palette(false).theme,
+          builder: (_, child) => DesktopWindow(child!, navigator: navigator),
+          home: const Scaffold(body: Text('TR Chat')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final label in ['收起到托盘', '直接退出']) {
+        for (var i = 0; i < 2; i++) {
+          messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(const MethodCall('requestClose')),
+            null,
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(WindowCloseDialog), findsOneWidget);
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        expect(find.byType(WindowCloseDialog), findsNothing);
+      }
+      expect(actions, ['hide', 'quit']);
+    },
+  );
+
   testWidgets('window caption controls call their respective actions', (
     tester,
   ) async {
@@ -1478,6 +1608,53 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'member details open a zoomable avatar even if the private chat lacks it',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      final api = chat.repo.api as PreviewApi;
+      const url = '/api/v1/users/2/avatar?v=14';
+      final bytes = await tester.runAsync(
+        () =>
+            File('tool/media/flutter_assets/preview/gecko-320-213.jpg')
+                .readAsBytes(),
+      );
+      api.files.avatars[url] = bytes!;
+      final context = tester.element(find.byType(Workspace));
+      UserDetails.show(context, chat, const Person('2', '林夏', 'member', url));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('查看用户头像'));
+      await tester.pumpAndSettle();
+      expect(find.text('用户头像'), findsOneWidget);
+      expect(find.byType(ZoomImage), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭').last);
+      await tester.pumpAndSettle();
+      expect(find.text('用户详情'), findsOneWidget);
+    },
+  );
+
+  testWidgets('in-app reminders reserve a row without covering the composer', (
+    tester,
+  ) async {
+    final chat = await workspace(tester, const Size(390, 820));
+    chat.select('1');
+    await tester.pumpAndSettle();
+    final input = find.byType(TextField).last;
+    final before = tester.getRect(input);
+    chat.alerts.banner = const MessageAlert('TR Chat', '你有一条新消息', 'target');
+    chat.alerts.open('invalid');
+    await tester.pump();
+    expect(tester.getRect(input), before);
+    expect(
+      tester.getBottomLeft(find.byType(MessageBanner)).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.byType(ChatView)).dy),
+    );
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.tap(find.byTooltip('关闭提醒'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MessageBanner), findsNothing);
+  });
 
   testWidgets(
     'group avatar is visible in chat and settings and only managers can edit',

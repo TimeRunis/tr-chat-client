@@ -5,6 +5,7 @@ import '../../application/chat_controller.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
 import '../../ui/controls.dart';
+import '../../ui/file_card.dart';
 import '../../ui/theme.dart';
 import '../../ui/transitions.dart';
 import '../../ui/motion.dart';
@@ -96,6 +97,7 @@ class _ImageGalleryState extends State<ImageGallery> {
   final keys = <String, GlobalKey<AttachmentViewState>>{};
   bool zoomed = false, hidden = false;
   final originals = <String>{};
+  final uncached = <String>{};
   bool preview(GalleryPhoto photo) =>
       photo.file.previewOnly && !originals.contains(photo.messageId);
   late int recallCount;
@@ -245,22 +247,39 @@ class _ImageGalleryState extends State<ImageGallery> {
                         });
                         center();
                       },
-                      itemBuilder: (_, i) => AttachmentView(
-                        widget.chat,
-                        widget.timeline,
-                        photos[i].file,
-                        messageId: photos[i].messageId,
-                        previewOnly: preview(photos[i]),
-                        key: keys.putIfAbsent(
-                          photos[i].messageId,
-                          () => GlobalKey<AttachmentViewState>(),
-                        ),
-                        onZoom: (yes) {
-                          if (i == index && mounted) {
-                            setState(() => zoomed = yes);
-                          }
-                        },
-                      ),
+                      itemBuilder: (_, i) {
+                        final photo = photos[i];
+                        final id = photo.messageId;
+                        return AttachmentView(
+                          widget.chat,
+                          widget.timeline,
+                          photo.file,
+                          messageId: id,
+                          previewOnly: preview(photo),
+                          onPreviewStatus: (missing) {
+                            if (!mounted) return;
+                            setState(() {
+                              if (missing) {
+                                uncached.add(id);
+                              } else {
+                                uncached.remove(id);
+                                originals.add(id);
+                              }
+                            });
+                          },
+                          key: keys.putIfAbsent(
+                            id,
+                            () => GlobalKey<AttachmentViewState>(),
+                          ),
+                          onZoom: (yes) {
+                            if (mounted &&
+                                !expired &&
+                                photos[index].messageId == id) {
+                              setState(() => zoomed = yes);
+                            }
+                          },
+                        );
+                      },
                     ),
                   ),
                   if (!hidden)
@@ -308,7 +327,8 @@ class _ImageGalleryState extends State<ImageGallery> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (preview(photos[index]))
+                            if (preview(photos[index]) &&
+                                uncached.contains(photos[index].messageId))
                               FilledButton.tonalIcon(
                                 style: FilledButton.styleFrom(
                                   backgroundColor: Colors.white.withValues(
@@ -321,7 +341,9 @@ class _ImageGalleryState extends State<ImageGallery> {
                                   () => originals.add(photos[index].messageId),
                                 ),
                                 icon: const Icon(LucideIcons.scan, size: 16),
-                                label: const Text('显示原图'),
+                                label: Text(
+                                  '显示原图  ${readableSize(photos[index].file.size)}',
+                                ),
                               ),
                             thumbnails(),
                           ],

@@ -60,7 +60,7 @@ class WindowsUpdate {
       );
       started = true;
       await discardDownload(file);
-      await const MethodChannel('tr_chat/window').invokeMethod<void>('close');
+      await const MethodChannel('tr_chat/window').invokeMethod<void>('quit');
     } finally {
       if (!started) await stage.delete(recursive: true);
     }

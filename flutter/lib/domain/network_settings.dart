@@ -94,7 +94,8 @@ class NetworkSettings {
   String encode() => jsonEncode({
     'server': server.toString(),
     if (proxy != null) 'proxy': proxy.toString(),
-    'ignoreCertificate': ignoreCertificate,
+    if (ignoreCertificate && server.scheme == 'https')
+      'certificateExceptionOrigin': server.origin,
   });
 
   factory NetworkSettings.decode(String raw) {
@@ -121,7 +122,12 @@ class NetworkSettings {
       https: server.scheme == 'https',
       proxyAddress: proxy?.host,
       proxyPort: proxy?.port.toString(),
-      ignoreCertificate: json['ignoreCertificate'] == true,
+      // Older versions saved a general boolean. Only honor a new opt-in
+      // scoped to this exact HTTPS endpoint, including background refresh.
+      ignoreCertificate:
+          server.scheme == 'https' &&
+          server.host.isNotEmpty &&
+          json['certificateExceptionOrigin'] == server.origin,
     );
   }
 }

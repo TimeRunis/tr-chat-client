@@ -27,10 +27,9 @@ HttpClient networkClient(
       : 'PROXY ${proxy.host.contains(':') ? '[${proxy.host}]' : proxy.host}:${proxy.port}';
   final client = HttpClient();
   client.findProxy = (_) => route;
-  client.badCertificateCallback = (certificate, host, port) =>
-      ignoreCertificate &&
-      server.scheme == 'https' &&
-      host == server.host &&
-      port == server.port;
+  if (ignoreCertificate && server.scheme == 'https') {
+    client.badCertificateCallback = (certificate, host, port) =>
+        host == server.host && port == server.port;
+  }
   return client;
 }

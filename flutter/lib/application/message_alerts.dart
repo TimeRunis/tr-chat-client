@@ -48,8 +48,14 @@ class MessageAlerts {
 
   Future<void> restore() async {
     try {
-      settings = AlertSettings.decode(await repo.outbox.store.read(key));
-      await _configure(settings, request: false);
+      final store = repo.outbox.store;
+      final saved = await store.read(key);
+      settings = AlertSettings.decode(saved);
+      await _configure(settings, request: saved == null, restoring: true);
+      if (saved == null && !repo.closed) {
+        // Remember the first prompt even if permission was declined.
+        await store.write(key, settings.encode());
+      }
     } catch (_) {
       warning = '无法启用系统通知，应用运行时会继续尝试连接';
     }
@@ -71,12 +77,16 @@ class MessageAlerts {
     }
   }
 
-  Future<void> _configure(AlertSettings next, {required bool request}) async {
+  Future<void> _configure(
+    AlertSettings next, {
+    required bool request,
+    bool restoring = false,
+  }) async {
     final authorized =
         next.mode.external && await device.authorize(request: request);
     if (repo.closed) return;
     final denied = next.mode.external && !authorized;
-    if (denied && request) {
+    if (denied && request && !restoring) {
       warning = '系统通知未获授权，请在系统设置中允许 TR Chat 发送通知';
       return;
     }
@@ -103,6 +113,12 @@ class MessageAlerts {
     banner = null;
     _displayed.clear();
     warning = denied ? '系统通知未获授权，请在系统设置中允许 TR Chat 发送通知' : null;
+    changed();
+  }
+
+  void closeBanner(MessageAlert alert) {
+    if (repo.closed || banner != alert) return;
+    banner = null;
     changed();
   }
 

@@ -264,7 +264,10 @@ class _ChatViewState extends State<ChatView> {
     _closeTray();
     final files = await Navigator.of(context, rootNavigator: true)
         .push<List<PendingFile>>(
-          MaterialPageRoute(builder: (_) => MediaPicker(t.room.title)),
+          MaterialPageRoute(
+            builder: (_) =>
+                MediaPicker(t.room.title, autoplay: chat.performance.autoplay),
+          ),
         );
     if (files == null) return;
     if (!mounted || !chat.canSend(t)) {

@@ -79,6 +79,7 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
 
   Timer? timer;
   bool visible = false, locked = false, failed = false, verticalLeft = false;
+  bool volumeOpen = false;
   double brightness = 1;
   double? drag;
   String? hud;
@@ -119,10 +120,12 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
       player.pause();
       timer?.cancel();
       visible = false;
+      volumeOpen = false;
     } else if (!widget.covered && oldWidget.covered) {
       show();
     }
     if (widget.fullscreen != oldWidget.fullscreen) {
+      volumeOpen = false;
       if (!widget.fullscreen) locked = false;
       systemUi(widget.fullscreen);
       show();
@@ -155,15 +158,22 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
     setState(() => visible = true);
     timer = Timer(const Duration(seconds: 2), () {
       if (mounted && drag == null && hud == null) {
-        setState(() => visible = false);
+        hide();
       }
+    });
+  }
+
+  void hide() {
+    timer?.cancel();
+    setState(() {
+      volumeOpen = false;
+      visible = false;
     });
   }
 
   void toggleBars() {
     if (!visible) return show();
-    timer?.cancel();
-    setState(() => visible = false);
+    hide();
   }
 
   Widget header() => Align(
@@ -240,6 +250,52 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (volumeOpen)
+            Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                width: 238,
+                margin: const EdgeInsets.only(right: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: Colors.black87,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      LucideIcons.volume1,
+                      color: Colors.white,
+                      size: 17,
+                    ),
+                    Expanded(
+                      child: Slider(
+                        key: const ValueKey('video-volume'),
+                        value: value.volume,
+                        activeColor: Colors.white,
+                        inactiveColor: Colors.white38,
+                        semanticFormatterCallback: (v) =>
+                            '音量 ${(v * 100).round()}%',
+                        onChangeStart: (_) => timer?.cancel(),
+                        onChanged: player.setVolume,
+                        onChangeEnd: (_) => show(),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 38,
+                      child: Text(
+                        '${(value.volume * 100).round()}%',
+                        textAlign: TextAlign.end,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           Slider(
             value: position,
             max: duration,
@@ -265,9 +321,9 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
               ),
               button(
                 value.volume == 0 ? LucideIcons.volumeX : LucideIcons.volume2,
-                value.volume == 0 ? '取消静音' : '静音',
+                '调节音量',
                 () {
-                  player.setVolume(value.volume == 0 ? 1 : 0);
+                  volumeOpen = !volumeOpen;
                   show();
                 },
               ),
@@ -439,6 +495,7 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
                   locked ? '解锁' : '锁定画面',
                   () {
                     locked = !locked;
+                    volumeOpen = false;
                     show();
                   },
                 ),

@@ -4,6 +4,7 @@ import 'package:tr_chat/ui/video_viewer.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 class _Player extends VideoPlayerPlatform {
+  double currentVolume = 1;
   @override
   Future<void> init() async {}
   @override
@@ -17,7 +18,10 @@ class _Player extends VideoPlayerPlatform {
     ),
   );
   @override
-  Future<void> setVolume(int playerId, double volume) async {}
+  Future<void> setVolume(int playerId, double volume) async {
+    currentVolume = volume;
+  }
+
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
   @override
@@ -40,7 +44,8 @@ void main() {
     'video bars start hidden, reset on show, and disappear on tap or at 2000 ms',
     (tester) async {
       final previous = VideoPlayerPlatform.instance;
-      VideoPlayerPlatform.instance = _Player();
+      final player = _Player();
+      VideoPlayerPlatform.instance = player;
       addTearDown(() => VideoPlayerPlatform.instance = previous);
       await tester.pumpWidget(
         MaterialApp(
@@ -79,6 +84,23 @@ void main() {
       check(true);
       await tester.pump(const Duration(milliseconds: 1));
       check(false);
+      await tap();
+      await tester.tap(find.byTooltip('调节音量'));
+      await tester.pump();
+      final volume = find.byKey(const ValueKey('video-volume'));
+      expect(player.currentVolume, 1);
+      expect(volume, findsOneWidget);
+      final finger = await tester.startGesture(tester.getCenter(volume));
+      await tester.pump(const Duration(seconds: 3));
+      expect(volume, findsOneWidget);
+      await finger.up();
+      await tester.pump();
+      expect(player.currentVolume, closeTo(.5, .05));
+      await tester.pump(const Duration(seconds: 2));
+      check(false);
+      await tap();
+      check(true);
+      expect(volume, findsNothing);
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
     },

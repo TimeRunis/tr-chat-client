@@ -116,12 +116,14 @@ void main() async {
   chat.live.state = live.ConnectionState.online;
   await chat.sync(full: true);
   final mode = ValueNotifier(ThemeMode.system);
+  final navigator = GlobalKey<NavigatorState>();
   runApp(
     ValueListenableBuilder(
       valueListenable: mode,
       builder: (context, value, _) => MaterialApp(
+        navigatorKey: navigator,
         builder: (context, child) =>
-            AccountTheme(chat, child: DesktopWindow.wrap(context, child)),
+            AccountTheme(chat, child: DesktopWindow.wrap(navigator, child)),
         debugShowCheckedModeBanner: false,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh', 'CN')],

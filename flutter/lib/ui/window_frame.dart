@@ -4,6 +4,37 @@ import 'package:material_ui/material_ui.dart';
 import 'controls.dart';
 import 'theme.dart';
 
+enum WindowCloseAction { tray, quit }
+
+class WindowCloseDialog extends StatelessWidget {
+  const WindowCloseDialog({super.key});
+
+  @override
+  Widget build(BuildContext context) => PanelDialog(
+    '关闭 TR Chat',
+    Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('收起后应用会继续运行。点击系统托盘中的 TR Chat 图标即可重新打开。'),
+        const SizedBox(height: 20),
+        FilledButton.icon(
+          autofocus: true,
+          onPressed: () => Navigator.pop(context, WindowCloseAction.tray),
+          icon: const Icon(LucideIcons.minimize2, size: 17),
+          label: const Text('收起到托盘'),
+        ),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          style: TextButton.styleFrom(foregroundColor: context.ui.danger),
+          onPressed: () => Navigator.pop(context, WindowCloseAction.quit),
+          icon: const Icon(LucideIcons.power, size: 17),
+          label: const Text('直接退出'),
+        ),
+      ],
+    ),
+  );
+}
+
 class WindowFrame extends StatelessWidget {
   const WindowFrame({
     super.key,

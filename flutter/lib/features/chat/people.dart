@@ -7,6 +7,7 @@ import '../../domain/models.dart';
 import '../../domain/timeline.dart';
 import '../../ui/controls.dart';
 import '../../ui/theme.dart';
+import '../../ui/zoom_image.dart';
 import '../conversations/invitations.dart';
 import 'chat_avatar.dart';
 
@@ -135,6 +136,7 @@ class _UserDetailsState extends State<UserDetails> {
           .where((t) => !t.room.group && t.room.peer?.id == widget.person.id)
           .firstOrNull;
       final person = direct?.room.peer ?? widget.person;
+      final avatar = person.avatarUrl ?? widget.person.avatarUrl;
       final readOnly = direct?.room.readOnly == true;
       final pending = chat.sentInvitations.containsValue(person.id);
       final online = chat.isOnline(person.id);
@@ -144,12 +146,28 @@ class _UserDetailsState extends State<UserDetails> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Center(
-              child: ChatAvatar(
-                chat,
-                person.name,
-                person.avatarUrl,
-                userId: readOnly ? null : person.id,
-                size: 76,
+              child: PanelAnchor(
+                builder: (anchor) => InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: avatar == null
+                      ? null
+                      : () => showPanel<void>(
+                          context: anchor,
+                          builder: (_) => _AvatarPreview(chat, avatar),
+                        ),
+                  child: Semantics(
+                    label: avatar == null ? person.name : '查看用户头像',
+                    excludeSemantics: true,
+                    button: avatar != null,
+                    child: ChatAvatar(
+                      chat,
+                      person.name,
+                      avatar,
+                      userId: readOnly ? null : person.id,
+                      size: 76,
+                    ),
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 14),
@@ -219,6 +237,50 @@ class _UserDetailsState extends State<UserDetails> {
         ),
       );
     },
+  );
+}
+
+class _AvatarPreview extends StatefulWidget {
+  const _AvatarPreview(this.chat, this.url);
+  final ChatController chat;
+  final String url;
+  @override
+  State<_AvatarPreview> createState() => _AvatarPreviewState();
+}
+
+class _AvatarPreviewState extends State<_AvatarPreview> {
+  late var photo = widget.chat.avatar(widget.url);
+  @override
+  Widget build(BuildContext context) => PanelDialog(
+    '用户头像',
+    AspectRatio(
+      aspectRatio: 1,
+      child: FutureBuilder(
+        future: photo,
+        builder: (_, result) {
+          if (result.hasError) {
+            return ErrorLine(
+              '无法加载头像',
+              retry: () =>
+                  setState(() => photo = widget.chat.avatar(widget.url)),
+            );
+          }
+          if (!result.hasData) return const Busy();
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: ZoomImage(
+              onZoom: (_) {},
+              child: Image.memory(
+                result.data!,
+                width: double.infinity,
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => const Text('无法预览头像'),
+              ),
+            ),
+          );
+        },
+      ),
+    ),
   );
 }
 

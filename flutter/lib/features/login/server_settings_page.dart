@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -31,17 +33,59 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
   late bool https = widget.session.network.server.scheme == 'https';
   late bool useProxy = widget.session.network.proxy != null;
   late bool ignoreCertificate = widget.session.network.ignoreCertificate;
+  bool certificateVisible = false;
+  int httpsTaps = 0;
+  Timer? tapWindow;
   bool testing = false, saving = false;
   String? message;
   bool? testSucceeded;
 
   @override
   void dispose() {
+    tapWindow?.cancel();
     address.dispose();
     port.dispose();
     proxyAddress.dispose();
     proxyPort.dispose();
     super.dispose();
+  }
+
+  void _selectProtocol(Set<bool> selection) {
+    // With emptySelectionAllowed a second tap on the selected segment
+    // reports an empty set. Keep the protocol selected and count the tap.
+    final next = selection.isEmpty ? https : selection.single;
+    if (!next) {
+      tapWindow?.cancel();
+      httpsTaps = 0;
+      setState(() {
+        https = false;
+        certificateVisible = false;
+        ignoreCertificate = false;
+        message = null;
+      });
+      return;
+    }
+    if (certificateVisible) return;
+    if (httpsTaps == 0) {
+      tapWindow = Timer(const Duration(seconds: 4), () => httpsTaps = 0);
+    }
+    httpsTaps++;
+    if (!https || httpsTaps == 10) {
+      setState(() {
+        https = true;
+        certificateVisible = httpsTaps == 10;
+        message = null;
+      });
+    }
+  }
+
+  void _endpointChanged(String _) {
+    if (ignoreCertificate || message != null) {
+      setState(() {
+        ignoreCertificate = false;
+        message = null;
+      });
+    }
   }
 
   NetworkSettings _draft() => NetworkSettings.fromFields(
@@ -50,7 +94,7 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
     https: https,
     proxyAddress: useProxy ? proxyAddress.text : null,
     proxyPort: useProxy ? proxyPort.text : null,
-    ignoreCertificate: ignoreCertificate,
+    ignoreCertificate: certificateVisible && ignoreCertificate,
   );
 
   Future<void> _test() async {
@@ -123,22 +167,24 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
 
   Widget _section(String title, String subtitle, List<Widget> children) {
     final ui = context.ui;
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: ui.panel,
+    return Material(
+      color: ui.panel,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: ui.line),
+        side: BorderSide(color: ui.line),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(title, style: ui.title),
-          const SizedBox(height: 4),
-          Text(subtitle, style: ui.caption),
-          const SizedBox(height: 16),
-          ...children,
-        ],
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(title, style: ui.title),
+            const SizedBox(height: 4),
+            Text(subtitle, style: ui.caption),
+            const SizedBox(height: 16),
+            ...children,
+          ],
+        ),
       ),
     );
   }
@@ -150,6 +196,9 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
     String? label,
   }) => TextField(
     controller: controller,
+    onChanged: controller == address || controller == port
+        ? _endpointChanged
+        : null,
     enabled: !testing && !saving,
     autocorrect: false,
     keyboardType: keyboard,
@@ -186,12 +235,8 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                         ButtonSegment(value: true, label: Text('HTTPS')),
                       ],
                       selected: {https},
-                      onSelectionChanged: busy
-                          ? null
-                          : (value) => setState(() {
-                              https = value.first;
-                              if (!https) ignoreCertificate = false;
-                            }),
+                      emptySelectionAllowed: true,
+                      onSelectionChanged: busy ? null : _selectProtocol,
                     ),
                     const SizedBox(height: 12),
                     Row(
@@ -219,16 +264,21 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                   ]),
                   const SizedBox(height: 14),
                   _section('连接选项', '选项只作用于当前配置的服务器连接。', [
-                    SwitchListTile.adaptive(
-                      contentPadding: EdgeInsets.zero,
-                      value: ignoreCertificate,
-                      onChanged: https && !busy
-                          ? (value) => setState(() => ignoreCertificate = value)
-                          : null,
-                      title: const Text('忽略 HTTPS 证书验证'),
-                      subtitle: const Text('接受该服务器的无效证书，可能遭受中间人攻击'),
-                    ),
-                    const Divider(height: 22),
+                    if (https && certificateVisible) ...[
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        value: ignoreCertificate,
+                        onChanged: busy
+                            ? null
+                            : (value) => setState(() {
+                                ignoreCertificate = value;
+                                message = null;
+                              }),
+                        title: const Text('忽略 HTTPS 证书验证'),
+                        subtitle: const Text('接受该服务器的无效证书，可能遭受中间人攻击'),
+                      ),
+                      const Divider(height: 22),
+                    ],
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
                       value: useProxy,

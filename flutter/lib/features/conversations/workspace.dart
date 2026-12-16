@@ -4,7 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../application/chat_controller.dart';
 import '../../ui/chat_colors.dart';
 import '../../ui/motion.dart';
-import '../../domain/alerts.dart';
+import '../../ui/message_banner.dart';
 import '../../domain/timeline.dart';
 import '../../ui/controls.dart';
 import '../../ui/theme.dart';
@@ -80,8 +80,6 @@ class _WorkspaceState extends State<Workspace> {
   final phone = GlobalKey<NavigatorState>();
   final panes = GlobalKey();
   final detail = GlobalKey();
-  MessageAlert? _shownAlert;
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _banner;
   ({Timeline timeline, Rect origin, bool wide})? flight;
   final query = TextEditingController();
   bool collapsed = false;
@@ -126,36 +124,6 @@ class _WorkspaceState extends State<Workspace> {
         });
       }
       final alert = chat.alerts.banner;
-      if (_shownAlert != alert) {
-        _shownAlert = alert;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || chat.closed || chat.alerts.banner != alert) return;
-          if (alert == null || !chat.foreground) {
-            _banner?.close();
-            return;
-          }
-          final messenger = ScaffoldMessenger.of(context);
-          messenger.removeCurrentSnackBar();
-          final shown = _banner = messenger.showSnackBar(
-            SnackBar(
-              content: Text(
-                '${alert.title}  ${alert.body}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              action: SnackBarAction(
-                label: '查看',
-                onPressed: () => chat.alerts.open(alert.target),
-              ),
-            ),
-          );
-          shown.closed.then((_) {
-            if (!mounted || _banner != shown) return;
-            _banner = null;
-            if (chat.alerts.banner == alert) chat.alerts.banner = null;
-          });
-        });
-      }
       if (chat.notice case final String text) {
         chat.notice = null;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -222,6 +190,17 @@ class _WorkspaceState extends State<Workspace> {
         body: SafeArea(
           child: Column(
             children: [
+              if (alert != null && chat.foreground)
+                MessageBanner(
+                  key: ObjectKey(alert),
+                  title: alert.title,
+                  body: alert.body,
+                  onClose: () => chat.alerts.closeBanner(alert),
+                  onOpen: () {
+                    chat.alerts.closeBanner(alert);
+                    chat.alerts.open(alert.target);
+                  },
+                ),
               if (chat.offline)
                 ColoredBox(
                   color: context.ui.soft,

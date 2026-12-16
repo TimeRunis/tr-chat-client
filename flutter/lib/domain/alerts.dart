@@ -15,7 +15,7 @@ enum AlertMode {
 
 class AlertSettings {
   const AlertSettings({
-    this.mode = AlertMode.inApp,
+    this.mode = AlertMode.system,
     this.direct = true,
     this.groups = true,
     this.preview = false,

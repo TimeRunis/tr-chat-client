@@ -8,6 +8,7 @@ import '../domain/models.dart';
 import 'chat_api.dart';
 import 'local_files.dart';
 import 'local_thumbnail.dart';
+import 'media_info.dart';
 
 class LocalMedia {
   LocalMedia.asset(AssetEntity value)
@@ -38,6 +39,30 @@ class LocalMedia {
       throw const ChatError('无法读取所选媒体，请检查相册权限', 400);
     }
     return file;
+  }
+
+  // OS thumbnails discard animation. Only inspect likely formats and never
+  // fetch a full-resolution cloud asset while browsing the grid.
+  Future<File?> animatedSource() async {
+    if (video) return null;
+    final name = path?.path ?? asset?.title ?? '';
+    final guessed = mediaMime(name);
+    final mime =
+        asset?.mimeType ??
+        (guessed == 'application/octet-stream'
+            ? await asset?.mimeTypeAsync
+            : guessed);
+    const formats = {'image/gif', 'image/webp', 'image/png', 'image/apng'};
+    if (!formats.contains(mime) && !formats.contains(guessed)) {
+      return null;
+    }
+    if (Platform.isIOS &&
+        asset != null &&
+        !await asset!.isLocallyAvailable(isOrigin: true)) {
+      return null;
+    }
+    final file = await source();
+    return (await inspectMedia(file, name)).animated ? file : null;
   }
 
   Future<PendingFile> prepare(bool original) async {
@@ -74,6 +99,21 @@ class MediaLibrary {
   bool denied = false, limited = false;
   bool get desktop => !LocalFiles.mobile;
 
+  static PMFilter recentOrder({required bool android}) {
+    // Android records additions to the second. Break ties before pagination.
+    // On iOS photo_manager reads the native Recents collection backwards
+    // when no sort descriptor is set, preserving the order of imports.
+    final filter = AdvancedCustomFilter();
+    if (android) {
+      filter
+        ..addOrderBy(column: CustomColumns.android.createDate, isAsc: false)
+        ..addOrderBy(column: CustomColumns.android.id, isAsc: false);
+    } else {
+      filter.needTitle = true;
+    }
+    return filter;
+  }
+
   Future<List<MediaAlbum>> albums() async {
     if (desktop) {
       final home =
@@ -95,9 +135,14 @@ class MediaLibrary {
     denied = !permission.hasAccess;
     limited = permission == PermissionState.limited;
     if (denied) return [];
-    final list = await PhotoManager.getAssetPathList(type: type);
+    final list = await PhotoManager.getAssetPathList(
+      type: type,
+      filterOption: recentOrder(android: Platform.isAndroid),
+    );
+    final recent = list.where((album) => album.isAll);
+    final folders = list.where((album) => !album.isAll);
     return [
-      for (final album in list)
+      for (final album in recent.followedBy(folders))
         MediaAlbum(
           album.isAll ? '最近项目' : album.name,
           count: () => album.assetCountAsync,

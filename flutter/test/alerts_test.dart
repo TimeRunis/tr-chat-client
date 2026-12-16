@@ -19,7 +19,12 @@ class _Device implements NotificationDevice {
   final shown = <MessageAlert>[];
   final silentModes = <bool>[];
   @override
-  Future<bool> authorize({required bool request}) async => allow;
+  Future<bool> authorize({required bool request}) async {
+    requests.add(request);
+    return allow;
+  }
+
+  final requests = <bool>[];
   @override
   Future<void> background(bool enable) async {
     running = enable;
@@ -124,10 +129,35 @@ void main() {
     },
   );
 
+  test('first launch asks once and defaults to system notifications', () async {
+    await chat.alerts.restore();
+    await chat.alerts.restore();
+    expect(device.requests, [true, false]);
+    expect(chat.alerts.settings.mode, AlertMode.system);
+    push(sample(2));
+    expect(device.shown.single.body, '你有一条新消息');
+    expect(chat.alerts.banner, isNull);
+  });
+
+  test('declining on first launch still allows foreground and background connection', () async {
+    device.allow = false;
+    await chat.alerts.restore();
+    expect(device.running, isTrue);
+    push(sample(2));
+    expect(chat.alerts.banner, isNotNull);
+    expect(device.shown, isEmpty);
+    chat.visibility(false);
+    expect(chat.alerts.banner, isNull);
+  });
+
   test(
-    'default in-app mode keeps the socket without posting background alerts',
+    'saved in-app mode keeps the socket without posting background alerts',
     () async {
+      store.values[chat.alerts.key] = const AlertSettings(mode: AlertMode.inApp)
+          .encode();
       await chat.alerts.restore();
+      expect(chat.alerts.settings.mode, AlertMode.inApp);
+      expect(device.requests, isEmpty);
       expect(device.running, isTrue);
       chat.visibility(false);
       expect(chat.live.state, live.ConnectionState.online);
