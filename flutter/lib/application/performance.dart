@@ -11,7 +11,7 @@ class PerformanceSettings extends ChangeNotifier {
   bool autoplay = true;
   bool glass = true;
   bool animations = true;
-  static const defaultMs = 500, minMs = 100, maxMs = 1000;
+  static const defaultMs = 400, minMs = 100, maxMs = 1000;
   int durationMs = defaultMs;
   bool _closed = false;
   Future<void> _saving = Future.value();

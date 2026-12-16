@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../application/performance.dart';
+
 /// One duration for screen transitions. Short feedback follows the same
 /// setting without slowing down gestures, playback or network timers.
 extension Motion on BuildContext {
   Duration get motion {
     if (MediaQuery.disableAnimationsOf(this)) return Duration.zero;
     return dependOnInheritedWidgetOfExactType<MotionScope>()?.duration ??
-        const Duration(milliseconds: 500);
+        const Duration(milliseconds: PerformanceSettings.defaultMs);
   }
 
   Duration get feedbackTime => motion * .36;

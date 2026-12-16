@@ -343,6 +343,15 @@ class AccountDrawer extends StatelessWidget {
         UpdateDialog.show(context, chat.repo.api.proxy);
       } else if (value == 'logout') {
         logout();
+      } else if (value == 'custom') {
+        try {
+          await chat.appearance.save(chat.appearance.colors, custom: true);
+        } catch (_) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('无法保存外观，请重试')));
+          }
+        }
       } else if (value == 'appearance') {
         Navigator.push(
           context,
@@ -419,6 +428,7 @@ class AccountDrawer extends StatelessWidget {
               ('system', LucideIcons.monitor, '跟随系统'),
               ('light', LucideIcons.sun, '浅色外观'),
               ('dark', LucideIcons.moon, '深色外观'),
+              ('custom', LucideIcons.swatchBook, '自定义预设'),
               if (!online) ('connect', LucideIcons.refreshCw, '重新连接'),
               ('logout', LucideIcons.logOut, '退出登录'),
             ]) ...[
@@ -441,7 +451,11 @@ class AccountDrawer extends StatelessWidget {
                         : context.accent,
                   ),
                   title: Text(text, style: const TextStyle(fontSize: 14)),
-                  trailing: chat.appearance.mode.name == id
+                  trailing:
+                      (chat.appearance.custom
+                              ? 'custom'
+                              : chat.appearance.mode.name) ==
+                          id
                       ? Icon(LucideIcons.check, size: 16, color: context.accent)
                       : null,
                   onTap: () => select(id, source),

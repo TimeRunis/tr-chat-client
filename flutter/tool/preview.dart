@@ -131,7 +131,10 @@ void main() async {
         home: Workspace(
           chat,
           logout: () => chat.select(null),
-          onTheme: (v) => mode.value = v,
+          onTheme: (v) {
+            chat.appearance.setMode(v);
+            mode.value = v;
+          },
         ),
       ),
     ),

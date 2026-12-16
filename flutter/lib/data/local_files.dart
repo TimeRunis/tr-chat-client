@@ -63,10 +63,10 @@ class LocalFiles {
     final file = File(path);
     final stat = await file.stat();
     if (stat.type == FileSystemEntityType.directory) {
-      throw const ChatError('暂不支持发送文件夹，请拖入文件', 400);
+      throw const ChatError('暂不支持发送文件夹，请选择文件', 400);
     }
     if (stat.type != FileSystemEntityType.file) {
-      throw const ChatError('无法读取拖入的文件', 400);
+      throw const ChatError('无法读取所选文件', 400);
     }
     if (stat.size == 0) throw const ChatError('不能发送空文件', 400);
     final name = p.basename(path);

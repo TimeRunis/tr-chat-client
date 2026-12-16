@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'application/session_controller.dart';
+import 'application/incoming_files.dart';
+import 'features/chat/incoming_files.dart';
 import 'application/background_refresh.dart';
 import 'data/device_notifications.dart';
 import 'application/desktop_window.dart';
@@ -51,6 +53,7 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
     windows: windows,
   );
   final messenger = GlobalKey<ScaffoldMessengerState>();
+  final inbox = IncomingFiles();
 
   Future<void> changeTheme(ThemeMode mode) async {
     final chat = session.chat;
@@ -71,6 +74,7 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    inbox.connect();
     session.restore();
   }
 
@@ -84,6 +88,7 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    inbox.dispose();
     session.dispose();
     super.dispose();
   }
@@ -97,9 +102,20 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
         key: ObjectKey(chat),
         scaffoldMessengerKey: messenger,
         title: 'TR Chat',
-        builder: (context, child) => chat == null
-            ? DesktopWindow.wrap(context, child)
-            : AccountTheme(chat, child: DesktopWindow.wrap(context, child)),
+        builder: (context, child) => Actions(
+          actions: {
+            EditableTextTapOutsideIntent:
+                CallbackAction<EditableTextTapOutsideIntent>(
+                  onInvoke: (intent) {
+                    intent.focusNode.unfocus();
+                    return null;
+                  },
+                ),
+          },
+          child: chat == null
+              ? DesktopWindow.wrap(context, child)
+              : AccountTheme(chat, child: DesktopWindow.wrap(context, child)),
+        ),
         debugShowCheckedModeBanner: false,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh', 'CN')],
@@ -111,13 +127,17 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
             : UpdateCheck(
                 proxy: session.network.proxy,
                 store: session.store,
-                child: chat != null
-                    ? Workspace(
-                        chat,
-                        logout: session.signOut,
-                        onTheme: changeTheme,
-                      )
-                    : LoginPage(session),
+                child: IncomingFileHost(
+                  inbox,
+                  chat,
+                  child: chat != null
+                      ? Workspace(
+                          chat,
+                          logout: session.signOut,
+                          onTheme: changeTheme,
+                        )
+                      : LoginPage(session),
+                ),
               ),
       );
     },

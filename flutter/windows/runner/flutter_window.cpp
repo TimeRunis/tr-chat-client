@@ -26,6 +26,8 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  incoming_ = std::make_unique<IncomingFiles>(
+      flutter_controller_->engine()->messenger());
   window_channel_ = std::make_unique<flutter::MethodChannel<>>(
       flutter_controller_->engine()->messenger(), "tr_chat/window",
       &flutter::StandardMethodCodec::GetInstance());
@@ -72,6 +74,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  incoming_.reset();
   if (file_drop_) {
     RevokeDragDrop(file_drop_->view());
     file_drop_.Reset();
@@ -102,6 +105,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_COPYDATA:
+      return incoming_ && incoming_->Receive(
+          reinterpret_cast<const COPYDATASTRUCT*>(lparam));
     case WM_SIZE:
       if (window_channel_ && wparam != SIZE_MINIMIZED &&
           maximized_ != (wparam == SIZE_MAXIMIZED)) {

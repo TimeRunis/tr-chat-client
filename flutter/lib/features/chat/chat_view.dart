@@ -28,7 +28,7 @@ import 'message_row.dart';
 import 'message_actions.dart';
 import 'media_picker.dart';
 import 'document_picker.dart';
-import 'desktop_attachments.dart';
+import 'attachment_confirmation.dart';
 import 'mentions.dart';
 import 'people.dart';
 import 'chat_avatar.dart';
@@ -230,7 +230,7 @@ class _ChatViewState extends State<ChatView> {
       if (paths.isEmpty || !mounted || !current()) return;
       final original = await showPanel<bool>(
         context: context,
-        builder: (_) => DesktopAttachments(recipient.room.title, paths),
+        builder: (_) => AttachmentConfirmation(recipient.room.title, paths),
       );
       if (original != null && current()) await _drop(paths, original);
     } catch (_) {
@@ -247,34 +247,16 @@ class _ChatViewState extends State<ChatView> {
         mounted &&
         controller.active == recipient &&
         controller.canSend(recipient);
-    if (!current()) return;
-    final prepared = <PendingFile>[];
-    final errors = <String>[];
-    try {
-      for (final path in paths) {
-        if (!current()) return;
-        try {
-          prepared.add(await LocalFiles.prepareDrop(path, original: original));
-        } catch (e) {
-          errors.add(e is ChatError ? e.message : '无法读取文件，请检查权限和磁盘空间');
-        }
-      }
-      if (!mounted || !current()) return;
-      if (errors.isNotEmpty) {
-        final hint = errors.length == 1
-            ? errors.first
-            : '${errors.length} 项未发送，${errors.first}';
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(hint)));
-      }
-      if (prepared.isEmpty) return;
-      controller.sendFiles(recipient, List.of(prepared));
-      prepared.clear();
+    if (await sendPaths(
+          context,
+          controller,
+          recipient,
+          paths,
+          original,
+          current: current,
+        ) &&
+        current()) {
       _bottom();
-    } finally {
-      for (final file in prepared) {
-        await LocalFiles.release(file.path);
-      }
     }
   }
 

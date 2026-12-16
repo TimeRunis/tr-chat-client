@@ -14,9 +14,25 @@ import io.flutter.plugin.common.StandardMethodCodec
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private lateinit var incoming: IncomingFiles
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        incoming.receive(intent)
+    }
+
+    override fun onDestroy() {
+        if (::incoming.isInitialized) incoming.close()
+        super.onDestroy()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        incoming = IncomingFiles(this, messenger)
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            incoming.receive(intent)
+        }
         MethodChannel(messenger, "tr_chat/updates").setMethodCallHandler { call, result ->
             if (call.method != "install") {
                 result.notImplemented()

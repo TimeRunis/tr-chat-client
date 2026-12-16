@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
+export 'theme.dart' show readableOn, readableAccent;
 
 enum ChatColor {
+  canvas('应用背景'),
   accent('主题色'),
   mine('我的气泡'),
   other('对方气泡'),
@@ -10,37 +12,26 @@ enum ChatColor {
 
   const ChatColor(this.label);
   final String label;
-  String key(bool dark) => '${dark ? "dark" : "light"}.$name';
+  String key(String preset) => '$preset.$name';
 }
 
-Color readableOn(Color background) {
-  final l = background.computeLuminance();
-  if (l > .27) return const Color(0xff202020);
-  if (l > .179) return Colors.black;
-  return Colors.white;
-}
-
-// Keep the chosen color for fills. On light or dark surfaces, adjust only
-// the foreground tone until labels retain a readable contrast.
-Color readableAccent(Color color, Color surface) {
-  final background = surface.computeLuminance();
-  final target = readableOn(surface);
-  for (int i = 0; i <= 20; i++) {
-    final candidate = Color.lerp(color, target, i / 20)!;
-    final l = candidate.computeLuminance();
-    final contrast = (l + .05) / (background + .05);
-    if (contrast >= 4.5 || contrast <= 1 / 4.5) return candidate;
-  }
-  return target;
-}
-
-ThemeData chatTheme(ThemeData base, Map<String, int> values) {
-  final ui = Palette(base.brightness == Brightness.dark);
-  final value = values[ChatColor.accent.key(ui.dark)];
+ThemeData chatTheme(String preset, Map<String, int> values) {
+  final background =
+      values[ChatColor.canvas.key(preset)] ??
+      (preset == 'custom' ? 0xffe8f0ed : null);
+  final canvas = background == null ? null : Color(background);
+  final ui = Palette(
+    canvas == null ? preset == 'dark' : readableOn(canvas) == Colors.white,
+    canvas,
+  );
+  final base = ui.theme;
+  final value =
+      values[ChatColor.accent.key(preset)] ??
+      (preset == 'custom' ? 0xff23735e : null);
   if (value == null) return base;
   final fill = Color(value);
   final onFill = readableOn(fill);
-  final accent = readableAccent(fill, ui.panel);
+  final accent = readableAccent(fill, ui.canvas);
   final soft = Color.alphaBlend(
     accent.withValues(alpha: ui.dark ? .21 : .12),
     ui.canvas,
@@ -83,19 +74,30 @@ ThemeData chatTheme(ThemeData base, Map<String, int> values) {
 }
 
 class ChatColors extends InheritedWidget {
-  const ChatColors({super.key, required this.values, required super.child});
+  const ChatColors({
+    super.key,
+    required this.values,
+    required this.preset,
+    required super.child,
+  });
   final Map<String, int> values;
+  final String preset;
   @override
-  bool updateShouldNotify(ChatColors oldWidget) => values != oldWidget.values;
+  bool updateShouldNotify(ChatColors oldWidget) =>
+      values != oldWidget.values || preset != oldWidget.preset;
 }
 
 extension ChatPalette on BuildContext {
   Color chatColor(ChatColor role) {
     final palette = ui;
-    final settings = dependOnInheritedWidgetOfExactType<ChatColors>()?.values;
-    final color = settings?[role.key(palette.dark)];
+    final scope = dependOnInheritedWidgetOfExactType<ChatColors>();
+    final preset = scope?.preset ?? (palette.dark ? 'dark' : 'light');
+    final settings = scope?.values;
+    final color = settings?[role.key(preset)];
     if (color != null) return Color(color);
-    final custom = settings?[ChatColor.accent.key(palette.dark)];
+    final custom =
+        settings?[ChatColor.accent.key(preset)] ??
+        (preset == 'custom' ? 0xff23735e : null);
     if (custom != null && role == ChatColor.mine) {
       return Color.alphaBlend(
         Color(custom).withValues(alpha: palette.dark ? .36 : .16),
@@ -103,7 +105,8 @@ extension ChatPalette on BuildContext {
       );
     }
     return switch (role) {
-      ChatColor.accent => palette.ink,
+      ChatColor.canvas => palette.canvas,
+      ChatColor.accent => custom == null ? palette.ink : Color(custom),
       ChatColor.mine =>
         palette.dark ? const Color(0xff303b48) : const Color(0xffe3edfb),
       ChatColor.other => palette.soft,

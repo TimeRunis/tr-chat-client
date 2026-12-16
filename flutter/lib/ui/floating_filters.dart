@@ -280,7 +280,8 @@ class _BarSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final ui = context.ui;
     final radius = BorderRadius.circular(48);
-    final fill = ui.dark ? const Color(0xff333337) : Colors.white;
+    final fill =
+        ui.background ?? (ui.dark ? const Color(0xff333337) : Colors.white);
     final surface = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: radius,

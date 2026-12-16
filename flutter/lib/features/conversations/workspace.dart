@@ -25,6 +25,12 @@ class AccountTheme extends StatelessWidget {
     child: child,
     builder: (context, content) {
       final colors = chat.appearance.colors;
+      final preset = chat.appearance.custom
+          ? 'custom'
+          : switch (chat.appearance.mode) {
+              ThemeMode.system => MediaQuery.platformBrightnessOf(context).name,
+              final mode => mode.name,
+            };
       final media = MediaQuery.of(context);
       final disabled = media.disableAnimations || !chat.performance.animations;
       final duration = disabled
@@ -33,12 +39,13 @@ class AccountTheme extends StatelessWidget {
       final pages = AppPageTransitions(duration);
       return ChatColors(
         values: colors,
+        preset: preset,
         child: MediaQuery(
           data: media.copyWith(disableAnimations: disabled),
           child: MotionScope(
             duration: duration,
             child: Theme(
-              data: chatTheme(Theme.of(context), colors).copyWith(
+              data: chatTheme(preset, colors).copyWith(
                 pageTransitionsTheme: PageTransitionsTheme(
                   builders: {
                     for (final platform in TargetPlatform.values)

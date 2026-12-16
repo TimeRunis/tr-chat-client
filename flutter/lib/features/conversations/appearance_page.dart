@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../application/appearance.dart';
 import '../../ui/chat_colors.dart';
 import '../../ui/controls.dart';
+import '../../ui/color_picker.dart';
 import '../../ui/theme.dart';
 
 class AppearancePage extends StatefulWidget {
@@ -18,14 +19,29 @@ class AppearancePage extends StatefulWidget {
 
 class _AppearancePageState extends State<AppearancePage> {
   late final colors = Map.of(widget.appearance.colors);
-  late bool dark = widget.dark;
+  static const presets = ['light', 'dark', 'custom'];
+  late String preset = widget.appearance.custom
+      ? 'custom'
+      : widget.appearance.mode == ThemeMode.system
+      ? (widget.dark ? 'dark' : 'light')
+      : widget.appearance.mode.name;
   bool saving = false;
   String? error;
 
   Future<void> save() async {
     setState(() => saving = true);
     try {
-      await widget.appearance.save(colors);
+      final follow =
+          widget.appearance.mode == ThemeMode.system &&
+          !widget.appearance.custom &&
+          preset == MediaQuery.platformBrightnessOf(context).name;
+      await widget.appearance.save(
+        colors,
+        custom: preset == 'custom',
+        mode: preset == 'custom' || follow
+            ? ThemeMode.system
+            : ThemeMode.values.byName(preset),
+      );
       if (mounted) Navigator.pop(context);
     } catch (_) {
       if (mounted) {
@@ -43,7 +59,7 @@ class _AppearancePageState extends State<AppearancePage> {
       builder: (_) => _Picker(slot.label, current),
     );
     if (value != null && mounted) {
-      setState(() => colors[slot.key(dark)] = value.toARGB32());
+      setState(() => colors[slot.key(preset)] = value.toARGB32());
     }
   }
 
@@ -117,20 +133,50 @@ class _AppearancePageState extends State<AppearancePage> {
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
             children: [
               Tabs(
-                const ['浅色配色', '深色配色'],
-                dark ? 1 : 0,
-                (index) => setState(() => dark = index == 1),
+                const ['浅色配色', '深色配色', '自定义预设'],
+                presets.indexOf(preset),
+                (index) => setState(() => preset = presets[index]),
               ),
               const SizedBox(height: 16),
               Theme(
-                data: Palette(dark).theme,
+                data: chatTheme(preset, colors),
                 child: ChatColors(
                   values: Map.of(colors),
+                  preset: preset,
                   child: Builder(
                     builder: (sample) {
                       return Column(
                         children: [
-                          preview(sample),
+                          Container(
+                            decoration: BoxDecoration(
+                              color: sample.ui.panel,
+                              borderRadius: BorderRadius.circular(22),
+                            ),
+                            padding: const EdgeInsets.fromLTRB(6, 10, 6, 6),
+                            child: Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    const SizedBox(width: 10),
+                                    Icon(
+                                      LucideIcons.messagesSquare,
+                                      size: 16,
+                                      color: sample.accent,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '外观预览',
+                                      style: sample.ui.caption.copyWith(
+                                        color: sample.ui.ink,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                preview(sample),
+                              ],
+                            ),
+                          ),
                           const SizedBox(height: 14),
                           Theme(
                             data: Theme.of(context),
@@ -187,7 +233,7 @@ class _AppearancePageState extends State<AppearancePage> {
                     ? null
                     : () => setState(() {
                         for (final slot in ChatColor.values) {
-                          colors.remove(slot.key(dark));
+                          colors.remove(slot.key(preset));
                         }
                       }),
                 child: const Text('恢复当前配色默认值'),
@@ -232,7 +278,12 @@ class _Picker extends StatefulWidget {
 
 class _PickerState extends State<_Picker> {
   late final hex = TextEditingController(text: _hex(widget.value));
-  late Color color = widget.value;
+  late HSVColor hsv = HSVColor.fromColor(widget.value);
+  Color get color => hsv.toColor();
+  void update(HSVColor value) => setState(() {
+    hsv = value;
+    hex.text = _hex(color);
+  });
   @override
   void dispose() {
     hex.dispose();
@@ -245,6 +296,8 @@ class _PickerState extends State<_Picker> {
     Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        ColorPicker(value: hsv, onChanged: update),
+        const SizedBox(height: 8),
         Wrap(
           alignment: WrapAlignment.center,
           children: [
@@ -258,25 +311,16 @@ class _PickerState extends State<_Picker> {
               0xe9dffc,
               0x97bffa,
               0x39816b,
-              0xd88739,
-              0xb3536e,
-              0x8063bb,
               0x202020,
-              0x343434,
               0x303b48,
-              0x204e47,
               0x345bb0,
-              0x543969,
             ])
               Builder(
                 builder: (_) {
                   final item = Color(0xff000000 | value);
                   return IconButton(
                     tooltip: '#${_hex(item)}',
-                    onPressed: () => setState(() {
-                      color = item;
-                      hex.text = _hex(item);
-                    }),
+                    onPressed: () => update(HSVColor.fromColor(item)),
                     icon: _Swatch(item, selected: item == color),
                   );
                 },
@@ -300,7 +344,9 @@ class _PickerState extends State<_Picker> {
           ),
           onChanged: (v) => setState(() {
             if (v.length == 6) {
-              color = Color(0xff000000 | int.parse(v, radix: 16));
+              hsv = HSVColor.fromColor(
+                Color(0xff000000 | int.parse(v, radix: 16)),
+              );
             }
           }),
         ),

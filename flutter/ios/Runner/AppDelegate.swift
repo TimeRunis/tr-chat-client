@@ -23,6 +23,7 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    IncomingFiles.shared.connect(engineBridge.applicationRegistrar.messenger())
     let updates = FlutterMethodChannel(name: "tr_chat/updates",
                                       binaryMessenger: engineBridge.applicationRegistrar.messenger())
     updates.setMethodCallHandler { call, result in

@@ -6,6 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart'
     show MethodCall, MethodChannel, SystemChannels;
 import 'package:tr_chat/application/performance.dart';
+import 'package:tr_chat/application/incoming_files.dart';
+import 'package:tr_chat/features/chat/incoming_files.dart';
+import 'package:tr_chat/ui/color_picker.dart';
 import 'package:tr_chat/ui/bubble_menu.dart';
 import 'package:tr_chat/ui/bubble_press.dart';
 import 'package:tr_chat/ui/composer.dart';
@@ -67,6 +70,122 @@ Future<ChatController> workspace(WidgetTester tester, Size size) async {
 }
 
 void main() {
+  testWidgets(
+    'tapping outside closes the mobile keyboard and preserves the input',
+    (tester) async {
+      await tester.pumpWidget(TrChat(store: MemoryStore()));
+      await tester.pumpAndSettle();
+      final account = find.byType(TextField).first;
+      await tester.enterText(account, 'tr-chat');
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(find.text('登录 TR Chat'));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.text('tr-chat'), findsOneWidget);
+      await tester.tap(account);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(find.byType(TextField).last);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+    },
+    variant: TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
+  testWidgets(
+    'custom app surface survives restart independently of light and dark colors',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await chat.appearance.save({'light.canvas': 0xffe1eef4});
+      await tester.pumpAndSettle();
+      BuildContext current() => tester.element(find.byType(Workspace));
+      expect(current().ui.canvas, const Color(0xffe1eef4));
+      await tester.tap(find.byTooltip('账号与外观'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('自定义外观'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('自定义预设'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用背景'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ColorPicker), findsOneWidget);
+      final hex = find.byType(TextField).last;
+      final before = tester.widget<TextField>(hex).controller!.text;
+      await tester.drag(find.byType(ColorPicker), const Offset(60, -32));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(hex).controller!.text, isNot(before));
+      await tester.enterText(hex, '18212C');
+      await tester.pump();
+      await tester.tap(find.text('应用颜色'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(current().ui.dark, isTrue);
+      expect(
+        Theme.of(current()).scaffoldBackgroundColor,
+        const Color(0xff18212c),
+      );
+      expect(current().chatColor(ChatColor.background), current().ui.canvas);
+      expect(current().ui.panel, isNot(const Palette(true).panel));
+      final saved = Appearance(chat.repo.outbox);
+      await saved.restore();
+      expect(saved.custom, isTrue);
+      expect(saved.colors['custom.canvas'], 0xff18212c);
+      await chat.appearance.setMode(ThemeMode.light);
+      await tester.pumpAndSettle();
+      expect(current().ui.canvas, const Color(0xffe1eef4));
+      await saved.restore();
+      expect(saved.custom, isFalse);
+      expect(saved.colors['custom.canvas'], 0xff18212c);
+    },
+  );
+
+  testWidgets(
+    'incoming batches wait for a writable destination and explicit confirmation',
+    (tester) async {
+      final api = PreviewApi()..populate();
+      final repo = ChatRepository(api, me, Outbox(MemoryStore(), 'share'));
+      await repo.refresh();
+      final chat = ChatController(repo, () {});
+      addTearDown(chat.dispose);
+      final inbox = IncomingFiles()..add(['one.png', 'two.pdf']);
+      addTearDown(inbox.dispose);
+      final room = chat.repo.rooms['2']!;
+      room.room = room.room.asReadOnly();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: IncomingFileHost(inbox, chat, child: const Scaffold()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('发送到'), findsOneWidget);
+      expect(find.text(room.room.title), findsNothing);
+      await tester.enterText(find.byType(TextField), '设计');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      expect(find.text('确认发送（2）'), findsOneWidget);
+      expect(find.text('原图上传'), findsOneWidget);
+      expect(find.text('two.pdf'), findsOneWidget);
+      inbox.add(['another.txt']);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('another.txt'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('发送到'), findsNothing);
+      expect(repo.outbox.items, isEmpty);
+      expect(chat.active, isNull);
+    },
+  );
+
   testWidgets(
     'deleting a direct conversation requires confirmation and closes it',
     (tester) async {
@@ -327,12 +446,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('性能设置'));
       await tester.pumpAndSettle();
-      expect(find.text('500 毫秒'), findsOneWidget);
+      expect(find.text('400 毫秒'), findsOneWidget);
       final slider = find.byType(Slider);
       await tester.tapAt(tester.getCenter(slider) + const Offset(84, 0));
       await tester.pumpAndSettle();
       final value = tester.widget<Slider>(slider).value.toInt();
-      expect(value, greaterThan(500));
+      expect(value, greaterThan(400));
       await tester.tap(find.text('界面动画'));
       await tester.pumpAndSettle();
       expect(tester.widget<Slider>(slider).onChanged, isNull);
@@ -990,6 +1109,8 @@ void main() {
     await tester.tap(find.text('深色配色'));
     await tester.pumpAndSettle();
     expect(find.text('#123456'), findsNothing);
+    await tester.tap(find.text('浅色配色'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设计小组'));
@@ -1071,7 +1192,7 @@ void main() {
 
   for (final width in [390.0, 1000.0]) {
     testWidgets(
-      'real conversation opens inside the card over 500 ms at width $width',
+      'real conversation opens inside the card over 400 ms at width $width',
       (tester) async {
         final chat = await workspace(tester, Size(width, 820));
         final row = find.text('设计小组');
@@ -1088,7 +1209,7 @@ void main() {
         expect(tester.getRect(frame).contains(start), isTrue);
         final state = tester.state(page);
         final initialWidth = tester.getSize(page).width;
-        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pump(const Duration(milliseconds: 120));
         final first = tester.getRect(frame);
         expect(first.top, lessThan(start.dy));
         expect(first.height, lessThan(820));
@@ -1107,9 +1228,9 @@ void main() {
           findsNothing,
         );
         expect(tester.getSize(page).width, initialWidth);
-        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pump(const Duration(milliseconds: 120));
         final middle = tester.getRect(frame);
-        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pump(const Duration(milliseconds: 120));
         final late = tester.getRect(frame);
         expect(
           middle.height - first.height,
@@ -1122,7 +1243,7 @@ void main() {
               .progress,
           closeTo(.9, .001),
         );
-        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 40));
         expect(tester.getRect(frame), tester.getRect(page));
         expect(
           tester
@@ -1165,7 +1286,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     await tester.tap(find.text('设计小组'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 320));
     expect(
       tester.widget<ChatView>(find.byType(ChatView)).timeline,
       chat.active,
@@ -1191,7 +1312,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 120));
     expect(
       tester
           .widget<ConversationReveal>(find.byType(ConversationReveal))
@@ -1633,7 +1754,7 @@ void main() {
         'two.txt',
       ]);
       expect(chat.active!.draft, '保留草稿');
-      expect(find.text('暂不支持发送文件夹，请拖入文件'), findsOneWidget);
+      expect(find.text('暂不支持发送文件夹，请选择文件'), findsOneWidget);
       expect(files.first.readAsStringSync(), '一 份.txt');
       expect(files.last.readAsStringSync(), 'two.txt');
       chat.stop();
