@@ -1,11 +1,14 @@
 import 'dart:io';
 
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../application/message_alerts.dart';
 import '../../domain/alerts.dart';
 import '../../ui/controls.dart';
+import '../../ui/menu_row.dart';
 import '../../ui/theme.dart';
+import 'notification_guide.dart';
 
 class NotificationSettings extends StatefulWidget {
   const NotificationSettings(this.alerts, {super.key});
@@ -80,6 +83,30 @@ class _NotificationSettingsState extends State<NotificationSettings> {
           AlertMode.system => '通过系统通知中心提醒，声音和振动遵循系统设置。',
           AlertMode.silent => '发送到系统通知中心，不主动播放提示音或振动。',
         }, style: context.ui.caption),
+        if (Platform.isAndroid) ...[
+          const SizedBox(height: 12),
+          PanelAnchor(
+            builder: (source) => Material(
+              color: context.ui.soft,
+              borderRadius: BorderRadius.circular(12),
+              child: MenuRow(
+                '通知设置引导',
+                leading: const Icon(LucideIcons.bell, size: 18),
+                trailing: const Icon(LucideIcons.chevronRight, size: 16),
+                subtitle: Text('锁屏、悬浮通知和后台用电', style: context.ui.caption),
+                enabled: !busy,
+                onTap: () => showPanel<void>(
+                  context: source,
+                  builder: (_) => NotificationGuide(
+                    mode: mode,
+                    background: background,
+                    hasSources: direct || groups,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
         if (mode != AlertMode.off) ...[
           option('私聊消息', direct, (v) => direct = v),
           option('群聊消息', groups, (v) => groups = v),

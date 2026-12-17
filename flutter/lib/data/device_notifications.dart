@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../domain/alerts.dart';
+import 'android_notification_settings.dart';
 
 abstract interface class NotificationDevice {
   Future<bool> authorize({required bool request});
@@ -123,6 +124,7 @@ class DeviceNotifications implements NotificationDevice {
   @override
   Future<void> show(MessageAlert alert, {required bool silent}) async {
     await initialize();
+    final channel = chatChannel(silent: silent);
     await _plugin.show(
       id: _id(alert.target),
       title: alert.title,
@@ -130,14 +132,14 @@ class DeviceNotifications implements NotificationDevice {
       payload: alert.target,
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
-          silent ? 'quiet' : 'messages',
-          silent ? '静默消息' : '聊天消息',
+          channel.id,
+          channel.name,
           category: AndroidNotificationCategory.message,
           visibility: NotificationVisibility.private,
-          playSound: !silent,
-          enableVibration: !silent,
+          playSound: channel.playSound,
+          enableVibration: channel.enableVibration,
           silent: silent,
-          importance: silent ? Importance.low : Importance.high,
+          importance: channel.importance,
           priority: silent ? Priority.low : Priority.high,
         ),
         iOS: DarwinNotificationDetails(

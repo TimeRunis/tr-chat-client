@@ -36,6 +36,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        NotificationSettingsBridge(this, messenger)
         MethodChannel(messenger, "tr_chat/display").setMethodCallHandler { call, result ->
             if (call.method != "keepScreenOn") {
                 result.notImplemented()
