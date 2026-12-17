@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../domain/models.dart';
 import '../../ui/controls.dart';
 import '../../ui/theme.dart';
+import '../../ui/menu_row.dart';
 
 class HistorySetting extends StatelessWidget {
   const HistorySetting(this.policy, this.change, {super.key});
@@ -12,10 +13,9 @@ class HistorySetting extends StatelessWidget {
   final ValueChanged<HistoryPolicy>? change;
   @override
   Widget build(BuildContext context) => PanelAnchor(
-    builder: (source) => ListTile(
-      contentPadding: EdgeInsets.zero,
+    builder: (source) => MenuRow(
+      '新成员可见历史',
       enabled: change != null,
-      title: const Text('新成员可见历史', style: TextStyle(fontSize: 14)),
       subtitle: Text(switch (policy.mode) {
         'none' => '仅入群后消息',
         'last' => '最近 ${policy.count} 条',

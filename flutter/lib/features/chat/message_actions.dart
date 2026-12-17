@@ -15,6 +15,8 @@ import 'forward_message.dart';
 enum _Action {
   copy('复制', LucideIcons.copy),
   forward('转发', LucideIcons.forward),
+  sticker('添加到表情', LucideIcons.smilePlus),
+  select('多选', LucideIcons.listChecks),
   edit('编辑', LucideIcons.pencil),
   recall('撤回', LucideIcons.undo2);
 
@@ -24,7 +26,8 @@ enum _Action {
 }
 
 class MessageActions {
-  MessageActions(this.chat, this.timeline, this.message);
+  MessageActions(this.chat, this.timeline, this.message, {this.select});
+  final ValueChanged<Message>? select;
   final ChatController chat;
   final Timeline timeline;
   final Message message;
@@ -32,6 +35,12 @@ class MessageActions {
   List<_Action> get _actions => [
     if (message.file == null) _Action.copy,
     if (chat.forwardError(timeline, message) == null) _Action.forward,
+    if (message.file?.image == true &&
+        !chat.localOnly &&
+        !timeline.room.readOnly &&
+        message.file?.isInvalid != true)
+      _Action.sticker,
+    if (select != null) _Action.select,
     if (chat.canSend(timeline) && !timeline.isRecalled(message.id)) ...[
       if (message.editableBy(chat.me.id)) _Action.edit,
       if (timeline.canRecall(message, chat.me.id)) _Action.recall,
@@ -49,7 +58,9 @@ class MessageActions {
           if (action != _Action.copy || !selected)
             _item(action, () {
               state.hideToolbar();
-              if (action == _Action.forward) state.widget.focusNode.unfocus();
+              if (action == _Action.forward || action == _Action.select) {
+                state.widget.focusNode.unfocus();
+              }
               _run(state.context, action);
             }),
       ],
@@ -96,6 +107,17 @@ class MessageActions {
         await Clipboard.setData(ClipboardData(text: current.text));
       case _Action.forward:
         await showForwardMessage(context, chat, timeline, current);
+      case _Action.sticker:
+        final file = current.file;
+        if (file == null || !file.image) return;
+        try {
+          await chat.addSticker(file.id);
+          chat.inform('已添加到表情包');
+        } catch (e) {
+          chat.inform(e is ChatError ? e.message : '添加表情失败，请检查存储空间');
+        }
+      case _Action.select:
+        select?.call(current);
       case _Action.edit:
         await showDialog<void>(
           context: context,

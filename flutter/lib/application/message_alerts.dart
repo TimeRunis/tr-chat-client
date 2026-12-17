@@ -9,10 +9,18 @@ import '../domain/models.dart';
 import '../domain/timeline.dart';
 
 class MessageAlerts {
-  MessageAlerts(this.repo, this.device, this.changed) {
+  MessageAlerts(this.repo, this.device, this.changed, {bool? android})
+    : _android = android ?? Platform.isAndroid {
     device.onOpen = open;
   }
+  final bool _android;
   final ChatRepository repo;
+
+  bool _needsPermission(AlertSettings value) =>
+      value.mode.external ||
+      (_android && value.mode == AlertMode.inApp && value.keepConnected);
+  static const _denied = '系统通知未获授权，请在系统设置中允许 TR Chat 发送通知';
+  static const _serviceError = '后台连接启动失败，请允许应用后台运行并检查省电设置';
   final NotificationDevice device;
   final void Function() changed;
   String get account => repo.outbox.key;
@@ -62,6 +70,28 @@ class MessageAlerts {
   }
 
   Future<void> resume() async {
+    if (_android && _needsPermission(settings)) {
+      final current = settings;
+      try {
+        final enabled = await device.authorize(request: false);
+        if (repo.closed || current != settings) return;
+        _authorized = enabled;
+        warning = enabled ? null : _denied;
+        // Android may stop the foreground service while the activity survives.
+        if (current.keepConnected) {
+          await device.background(true);
+          if (repo.closed || !settings.keepConnected) {
+            await device.background(false);
+            return;
+          }
+          _background = true;
+        }
+      } catch (_) {
+        warning = _serviceError;
+      }
+      if (!repo.closed) changed();
+      return;
+    }
     if (!_background || !Platform.isIOS) return;
     try {
       final raw = await repo.outbox.store.read('progress.$account');
@@ -83,11 +113,11 @@ class MessageAlerts {
     bool restoring = false,
   }) async {
     final authorized =
-        next.mode.external && await device.authorize(request: request);
+        _needsPermission(next) && await device.authorize(request: request);
     if (repo.closed) return;
-    final denied = next.mode.external && !authorized;
+    final denied = _needsPermission(next) && !authorized;
     if (denied && request && !restoring) {
-      warning = '系统通知未获授权，请在系统设置中允许 TR Chat 发送通知';
+      warning = _denied;
       return;
     }
     if (_authorized &&
@@ -100,19 +130,30 @@ class MessageAlerts {
     final run = Platform.isIOS
         ? next.refreshOnIOS && authorized
         : next.keepConnected;
+    var running = run;
     if (_background != run) {
-      await device.background(run);
+      try {
+        await device.background(run);
+      } catch (_) {
+        // A failed service start must not disable ordinary notifications.
+        if (!restoring || !run || !_android) rethrow;
+        running = false;
+      }
     }
     if (repo.closed) {
       if (run) await device.background(false);
       return;
     }
     _authorized = authorized;
-    _background = run;
+    _background = running;
     settings = next;
     banner = null;
     _displayed.clear();
-    warning = denied ? '系统通知未获授权，请在系统设置中允许 TR Chat 发送通知' : null;
+    warning = denied
+        ? _denied
+        : running != run
+        ? _serviceError
+        : null;
     changed();
   }
 
@@ -164,7 +205,7 @@ class MessageAlerts {
     );
     if (alert == null) return;
     _displayed[room.membership] = message.id;
-    if (_authorized) {
+    if (_authorized && (!foreground || settings.mode.external)) {
       unawaited(
         device
             .show(alert, silent: settings.mode == AlertMode.silent)

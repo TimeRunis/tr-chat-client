@@ -368,6 +368,8 @@ class AttachmentViewState extends State<AttachmentView> {
     if (file.image && widget.onZoom != null) {
       final viewer = ZoomImage(
         onZoom: widget.onZoom!,
+        onBackgroundTap: () => Navigator.of(context).maybePop(),
+        pageWithWheel: Theme.of(context).platform == TargetPlatform.windows,
         child: Image(
           image: local != null ? FileImage(local!) : MemoryImage(preview!),
           gaplessPlayback: true,

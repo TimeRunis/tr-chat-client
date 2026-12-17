@@ -7,6 +7,7 @@ import '../../domain/models.dart';
 import '../../ui/controls.dart';
 import '../../ui/theme.dart';
 import '../groups/history_policy.dart';
+import '../groups/friend_picker.dart';
 import '../groups/join_group.dart';
 import 'invitations.dart';
 
@@ -21,23 +22,23 @@ class _NewConversationState extends State<NewConversation> {
   int tab = 0;
   bool get group => tab == 1;
   bool busy = false, openJoin = false;
-  final account = TextEditingController(), title = TextEditingController();
+  final userId = TextEditingController(), title = TextEditingController();
   final people = <Person>[];
   HistoryPolicy policy = allHistory;
   String? error;
   String id = ChatApi.newId();
   @override
   void dispose() {
-    account.dispose();
+    userId.dispose();
     title.dispose();
     super.dispose();
   }
 
   Future<void> submit({bool addOnly = false}) async {
     if (busy) return;
-    final who = account.text.trim();
+    final who = userId.text.trim();
     if ((!group || addOnly) && who.isEmpty) {
-      setState(() => error = '请填写对方账号');
+      setState(() => error = '请填写对方的用户 ID');
       return;
     }
     if (group && !addOnly && title.text.trim().isEmpty) {
@@ -54,7 +55,7 @@ class _NewConversationState extends State<NewConversation> {
         if (!mounted) return;
         if (group) {
           if (!people.any((p) => p.id == user.id)) people.add(user);
-          account.clear();
+          userId.clear();
           if (addOnly) return;
         } else {
           final pending = await widget.chat.create(
@@ -63,8 +64,7 @@ class _NewConversationState extends State<NewConversation> {
           );
           if (mounted && pending != null) {
             final message = applicationStatus(pending, widget.chat.me.id);
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text(message)));
+            widget.chat.inform(message);
           }
         }
       }
@@ -77,8 +77,7 @@ class _NewConversationState extends State<NewConversation> {
           members: people.map((p) => p.id).toList(),
         );
         if (mounted && people.isNotEmpty) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('群聊已创建，等待成员确认邀请')));
+          widget.chat.inform('群聊已创建，等待成员确认邀请');
         }
       }
       if (mounted) Navigator.pop(context);
@@ -98,6 +97,7 @@ class _NewConversationState extends State<NewConversation> {
         Tabs(const ['私聊', '群聊', '加入群聊'], tab, (v) {
           if (!busy) {
             setState(() {
+              if (tab != v) userId.clear();
               tab = v;
               error = null;
               id = ChatApi.newId();
@@ -123,12 +123,13 @@ class _NewConversationState extends State<NewConversation> {
           ],
           TextField(
             autofocus: !group,
-            controller: account,
+            controller: userId,
+            keyboardType: TextInputType.number,
             enabled: !busy,
             onChanged: (_) => id = ChatApi.newId(),
             onSubmitted: (_) => submit(addOnly: group),
             decoration: InputDecoration(
-              hintText: group ? '受邀成员账号（选填）' : '对方的完整账号',
+              hintText: group ? '受邀成员用户 ID（选填）' : '对方的用户 ID',
               prefixIcon: const Icon(LucideIcons.search, size: 18),
               suffixIcon: group
                   ? ToolButton(
@@ -139,6 +140,17 @@ class _NewConversationState extends State<NewConversation> {
                   : null,
             ),
           ),
+          if (group)
+            InviteFriend(
+              widget.chat,
+              people,
+              busy
+                  ? null
+                  : (p) => setState(() {
+                      if (!people.any((item) => item.id == p.id)) people.add(p);
+                      id = ChatApi.newId();
+                    }),
+            ),
           if (group && people.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 10),

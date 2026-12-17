@@ -194,6 +194,7 @@ void main() {
         final json = jsonDecode(await utf8.decoder.bind(request).join());
         expect(json['isAnimated'], true);
         expect(json['clientUploadId'], 'task');
+        expect(json['sha256'], sha256.convert(utf8.encode('abc')).toString());
         response.write(
           jsonEncode({
             'data': {

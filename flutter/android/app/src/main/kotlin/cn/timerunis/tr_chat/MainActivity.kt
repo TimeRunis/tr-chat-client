@@ -1,5 +1,7 @@
 package cn.timerunis.tr_chat
 
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.content.Intent
 import android.os.Build
@@ -15,6 +17,7 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private lateinit var incoming: IncomingFiles
+    private var connection: ConnectivityManager.NetworkCallback? = null
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -22,6 +25,10 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        connection?.let {
+            getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
+        }
+        connection = null
         if (::incoming.isInitialized) incoming.close()
         super.onDestroy()
     }
@@ -29,6 +36,35 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "tr_chat/display").setMethodCallHandler { call, result ->
+            if (call.method != "keepScreenOn") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
+            result.success(null)
+        }
+        // A socket can remain open on the old network until the ping timeout.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val manager = getSystemService(ConnectivityManager::class.java)
+            val channel = MethodChannel(messenger, "tr_chat/connectivity")
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                private var previous: Network? = manager.activeNetwork
+                override fun onAvailable(network: Network) {
+                    if (network == previous) return
+                    previous = network
+                    runOnUiThread {
+                        if (connection === this) channel.invokeMethod("available", null)
+                    }
+                }
+                override fun onLost(network: Network) {
+                    if (network == previous) previous = null
+                }
+            }
+            runCatching { manager.registerDefaultNetworkCallback(callback) }
+                .onSuccess { connection = callback }
+        }
         incoming = IncomingFiles(this, messenger)
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             incoming.receive(intent)

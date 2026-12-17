@@ -33,9 +33,66 @@ bool FlutterWindow::OnCreate() {
   window_channel_ = std::make_unique<flutter::MethodChannel<>>(
       flutter_controller_->engine()->messenger(), "tr_chat/window",
       &flutter::StandardMethodCodec::GetInstance());
+  shell_.panel.request = [this](int revision, int first, int count, int dpi) {
+    using flutter::EncodableValue;
+    window_channel_->InvokeMethod("trayRender",
+        std::make_unique<EncodableValue>(flutter::EncodableList{
+            EncodableValue(revision), EncodableValue(first),
+            EncodableValue(count), EncodableValue(dpi)}));
+  };
+  shell_.panel.action = [this](const std::string& command) {
+    if (command == "quit") {
+      shell_.RequestExit();
+    } else if (command == "ignore") {
+      shell_.Flash(false);
+      shell_.panel.Update();
+      window_channel_->InvokeMethod("trayIgnore", nullptr);
+    } else {
+      if (command != "open") {
+        window_channel_->InvokeMethod("trayOpen",
+            std::make_unique<flutter::EncodableValue>(command));
+      }
+      shell_.Activate();
+    }
+  };
   window_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     const HWND hwnd = GetHandle();
     const auto& method = call.method_name();
+    if (method == "trayAvatar") {
+      shell_.SetAvatar(std::get<std::vector<uint8_t>>(*call.arguments()));
+      result->Success();
+      return;
+    }
+    if (method == "trayPixels") {
+      const auto& args = std::get<flutter::EncodableList>(*call.arguments());
+      shell_.panel.SetPixels(std::get<int32_t>(args[0]),
+                             std::get<std::vector<uint8_t>>(args[1]));
+      result->Success();
+      return;
+    }
+    if (method == "trayUpdate") {
+      using flutter::EncodableList;
+      const auto& args = std::get<EncodableList>(*call.arguments());
+      const auto& palette = std::get<EncodableList>(args[0]);
+      auto& panel = shell_.panel;
+      for (size_t i = 0; i < palette.size() && i < panel.colors.size(); ++i) {
+        const auto color = std::get<int32_t>(palette[i]);
+        panel.colors[i] = RGB((color >> 16) & 255, (color >> 8) & 255, color & 255);
+      }
+      panel.rows.clear();
+      for (const auto& entry : std::get<EncodableList>(args[1])) {
+        panel.rows.push_back(std::get<std::string>(entry));
+      }
+      shell_.Flash(std::get<bool>(args[2]));
+      panel.Update();
+      result->Success();
+      return;
+    }
+    if (method == "focused") {
+      result->Success(flutter::EncodableValue(
+          GetForegroundWindow() == hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd)));
+      return;
+    }
     if (method == "clipboardImages") {
       ReadClipboardImages(hwnd, *result);
       return;
@@ -126,6 +183,18 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (window_channel_ && (message == WM_ACTIVATE || message == WM_SHOWWINDOW ||
+                          message == WM_SIZE)) {
+    const bool focused = message == WM_ACTIVATE
+        ? LOWORD(wparam) != WA_INACTIVE && HIWORD(wparam) == 0
+        : GetForegroundWindow() == hwnd &&
+              (message == WM_SHOWWINDOW ? wparam != 0 : wparam != SIZE_MINIMIZED && IsWindowVisible(hwnd));
+    if (focused_ != focused) {
+      focused_ = focused;
+      window_channel_->InvokeMethod("focused",
+          std::make_unique<flutter::EncodableValue>(focused));
+    }
+  }
   // Handle the caption button, system menu and taskbar alike. Fall back to
   // normal minimization if the tray icon could not be restored.
   if (message == WM_SYSCOMMAND && (wparam & 0xfff0) == SC_MINIMIZE &&
@@ -144,6 +213,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (message == WM_EXITSIZEMOVE || message == WM_CLOSE ||
       message == WM_QUERYENDSESSION) {
     shell_.SavePlacement();
+  }
+  if (message == WM_TIMER && wparam == DesktopShell::kFlash) {
+    shell_.Tick();
+    return 0;
   }
   if (message == DesktopShell::kTrayMessage) {
     shell_.TrayEvent(lparam);

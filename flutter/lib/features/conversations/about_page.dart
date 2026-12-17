@@ -193,16 +193,6 @@ class _AboutPageState extends State<AboutPage> {
                     detail: '在 GitHub 提交问题或建议',
                     onTap: () => open('$home/issues'),
                   ),
-                  _Row(
-                    LucideIcons.bookOpen,
-                    '开源许可',
-                    onTap: () => showLicensePage(
-                      context: context,
-                      applicationName: 'TR Chat',
-                      applicationIcon: const BrandMark(),
-                      applicationVersion: appBuildName,
-                    ),
-                  ),
                 ]),
                 const SizedBox(height: 24),
                 Text(

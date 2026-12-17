@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tr_chat/application/chat_controller.dart';
@@ -363,6 +364,7 @@ void main() {
           'size': '5',
           'clientUploadId': picked.uploadId,
           'isAnimated': false,
+          'sha256': '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',
         });
         client = t.pending.single.clientId;
         return {
@@ -503,6 +505,61 @@ void main() {
     expect(LocalFiles.safeName('nul.txt'), '_nul.txt');
     expect(LocalFiles.safeName('..'), 'file');
   });
+  test(
+    'a multi-chunk upload keeps its digest on retry and rejects changed bytes',
+    () async {
+      final bytes = List<int>.generate(150000, (index) => index % 256);
+      final source = await File('${temp.path}/content').writeAsBytes(bytes);
+      final file = PendingFile(
+        source.path,
+        'data.bin',
+        bytes.length,
+        ChatApi.newId(),
+      );
+      final item = Outgoing(
+        '1',
+        'a',
+        'message',
+        '',
+        DateTime.now(),
+        file: file,
+      );
+      final bodies = <Json>[];
+      mock((request) async {
+        bodies.add(await read(request));
+        return {'state': 'ready', 'fileId': '42'};
+      });
+      Future<void> submit(CancelToken token) async {
+        await api.files.upload(
+          item,
+          check: bodies.isNotEmpty,
+          token: token,
+          progress: (_) {},
+        );
+      }
+
+      await expectLater(
+        submit(CancelToken()..cancel()),
+        throwsA(isA<ChatError>().having((e) => e.status, 'status', 499)),
+      );
+      expect(calls, isEmpty);
+      await submit(CancelToken());
+      await submit(CancelToken());
+      expect(bodies.first['sha256'], sha256.convert(bytes).toString());
+      expect(bodies.last, bodies.first);
+      final modified = await source.lastModified();
+      await source.writeAsBytes(bytes.reversed.toList());
+      await source.setLastModified(
+        modified.subtract(const Duration(minutes: 1)),
+      );
+      await expectLater(
+        submit(CancelToken()),
+        throwsA(isA<ChatError>().having((e) => e.status, 'status', 400)),
+      );
+      expect(bodies, hasLength(2));
+    },
+  );
+
   test('cancelling while polling prevents binding', () async {
     final started = Completer<void>();
     mock((r) async {

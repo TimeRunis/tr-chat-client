@@ -24,6 +24,16 @@ import UserNotifications
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     IncomingFiles.shared.connect(engineBridge.applicationRegistrar.messenger())
+    let display = FlutterMethodChannel(name: "tr_chat/display",
+                                       binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    display.setMethodCallHandler { call, result in
+      guard call.method == "keepScreenOn", let enabled = call.arguments as? Bool else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      UIApplication.shared.isIdleTimerDisabled = enabled
+      result(nil)
+    }
     let updates = FlutterMethodChannel(name: "tr_chat/updates",
                                       binaryMessenger: engineBridge.applicationRegistrar.messenger())
     updates.setMethodCallHandler { call, result in

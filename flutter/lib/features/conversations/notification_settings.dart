@@ -73,7 +73,10 @@ class _NotificationSettingsState extends State<NotificationSettings> {
         const SizedBox(height: 10),
         Text(switch (mode) {
           AlertMode.off => '关闭后仍会保留会话未读数。',
-          AlertMode.inApp => '仅在使用应用时显示横幅。',
+          AlertMode.inApp =>
+            Platform.isAndroid && background
+                ? '使用应用时显示横幅，退到后台后通过系统通知提醒。'
+                : '仅在使用应用时显示横幅。',
           AlertMode.system => '通过系统通知中心提醒，声音和振动遵循系统设置。',
           AlertMode.silent => '发送到系统通知中心，不主动播放提示音或振动。',
         }, style: context.ui.caption),

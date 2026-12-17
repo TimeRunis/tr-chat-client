@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <string>
+#include "tray_panel.h"
 
 class DesktopShell {
  public:
@@ -20,11 +21,17 @@ class DesktopShell {
   void Activate() const;
   void RequestExit();
   bool exiting() const { return exiting_; }
+  TrayPanel panel;
+  static constexpr UINT_PTR kFlash = 0x5443;
+  void Flash(bool enabled);
+  void Tick();
+  void SetAvatar(const std::vector<uint8_t>& pixels);
   void TrayEvent(LPARAM event);
   void RefreshTray();
   void Detach();
 
  private:
+  HICON original_ = nullptr, avatar_ = nullptr;
   NOTIFYICONDATAW icon_{};
   bool maximize_ = false;
   bool exiting_ = false;

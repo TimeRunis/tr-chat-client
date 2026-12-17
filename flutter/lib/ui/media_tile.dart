@@ -9,6 +9,7 @@ class MediaTile extends StatelessWidget {
     required this.preview,
     required this.video,
     required this.onTap,
+    this.onLongPress,
     this.order,
     this.seconds,
     this.label,
@@ -17,6 +18,7 @@ class MediaTile extends StatelessWidget {
   final bool video;
   final int? order, seconds;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final String? label;
 
   @override
@@ -113,7 +115,7 @@ class MediaTile extends StatelessWidget {
               ],
               Material(
                 type: MaterialType.transparency,
-                child: InkWell(onTap: onTap),
+                child: InkWell(onTap: onTap, onLongPress: onLongPress),
               ),
             ],
           ),

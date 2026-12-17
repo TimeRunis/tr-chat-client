@@ -12,6 +12,8 @@ class Composer extends StatefulWidget {
     required this.controller,
     required this.focus,
     this.attach,
+    required this.onEmoji,
+    required this.emojiOpen,
     this.pasteImages,
     this.expanded = false,
     required this.onChanged,
@@ -21,6 +23,8 @@ class Composer extends StatefulWidget {
   final TextEditingController controller;
   final FocusNode focus;
   final VoidCallback? attach;
+  final VoidCallback onEmoji;
+  final bool emojiOpen;
   final Future<bool> Function()? pasteImages;
   final bool expanded;
   final ValueChanged<String> onChanged;
@@ -65,7 +69,7 @@ class _ComposerState extends State<Composer> {
     if (_text.text.trim().isEmpty) return;
     if (widget.submit(_text.text)) {
       _text.clear();
-      _focus.requestFocus();
+      if (!widget.emojiOpen) _focus.requestFocus();
     }
   }
 
@@ -136,7 +140,7 @@ class _ComposerState extends State<Composer> {
                     keyboardType: TextInputType.multiline,
                     textInputAction: TextInputAction.newline,
                     minLines: 1,
-                    maxLines: 6,
+                    maxLines: widget.emojiOpen ? 3 : 6,
                     onChanged: widget.onChanged,
                     decoration:
                         InputDecoration.collapsed(
@@ -155,6 +159,18 @@ class _ComposerState extends State<Composer> {
               ),
             ),
             const SizedBox(width: 8),
+            TextFieldTapRegion(
+              child: IconButton(
+                tooltip: widget.emojiOpen ? '切换到键盘' : '表情包',
+                onPressed: widget.onEmoji,
+                style: IconButton.styleFrom(minimumSize: const Size.square(44)),
+                icon: Icon(
+                  widget.emojiOpen ? LucideIcons.keyboard : LucideIcons.smile,
+                  color: context.accent,
+                  size: windows ? 22 : 25,
+                ),
+              ),
+            ),
             ValueListenableBuilder(
               valueListenable: _text,
               builder: (context, value, _) =>

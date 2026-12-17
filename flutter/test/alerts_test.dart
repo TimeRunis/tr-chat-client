@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tr_chat/application/background_refresh.dart';
+import 'package:tr_chat/application/desktop_tray.dart';
+import 'package:tr_chat/application/message_alerts.dart';
 import 'package:tr_chat/application/chat_controller.dart';
 import 'package:tr_chat/data/chat_repository.dart';
 import 'package:tr_chat/data/device_notifications.dart';
@@ -15,7 +17,7 @@ import 'support/fixtures.dart';
 class _Device implements NotificationDevice {
   @override
   void Function(String)? onOpen;
-  bool allow = true, running = false;
+  bool allow = true, running = false, failStart = false;
   final shown = <MessageAlert>[];
   final silentModes = <bool>[];
   @override
@@ -27,6 +29,7 @@ class _Device implements NotificationDevice {
   final requests = <bool>[];
   @override
   Future<void> background(bool enable) async {
+    if (enable && failStart) throw StateError('service unavailable');
     running = enable;
   }
 
@@ -126,6 +129,67 @@ void main() {
       expect(device.shown, isEmpty);
       push(sample(4));
       expect(chat.alerts.banner, isNull);
+    },
+  );
+
+  test('Android banners use system notifications only in background', () async {
+    final alerts = MessageAlerts(chat.repo, device, () {}, android: true);
+    addTearDown(alerts.stop);
+    await alerts.save(const AlertSettings(mode: AlertMode.inApp));
+    final t = chat.repo.rooms['2']!;
+    alerts.receive(t, sample(2), foreground: true, viewing: false);
+    expect(alerts.banner, isNotNull);
+    expect(device.shown, isEmpty);
+    alerts.receive(t, sample(3), foreground: false, viewing: false);
+    expect(device.shown, hasLength(1));
+    expect(device.requests.single, isTrue);
+    await alerts.save(
+      const AlertSettings(mode: AlertMode.inApp, background: false),
+    );
+    alerts.receive(t, sample(4), foreground: false, viewing: false);
+    expect(device.shown, isEmpty);
+  });
+
+  test(
+    'Android retries a failed service on resume without losing permission',
+    () async {
+      final alerts = MessageAlerts(chat.repo, device, () {}, android: true);
+      addTearDown(alerts.stop);
+      device.failStart = true;
+      await alerts.restore();
+      expect(alerts.warning, isNotNull);
+      final t = chat.repo.rooms['2']!;
+      alerts.receive(t, sample(2), foreground: false, viewing: false);
+      expect(device.shown, hasLength(1));
+      device.failStart = false;
+      await alerts.resume();
+      expect(device.running, isTrue);
+      expect(alerts.warning, isNull);
+    },
+  );
+
+  test(
+    'ignoring tray alerts preserves unread counts until new messages arrive',
+    () {
+      final tray = TrayUnread();
+      final first = Conversation.fromJson(summary(latest: 3, unread: 2));
+      final second = Conversation.fromJson(
+        summary(id: '2', membership: 'b', latest: 7, unread: 4),
+      );
+      tray.update([first, second]);
+      tray.ignore();
+      tray.update([first, second]);
+      expect(tray.flashing, isNull);
+      expect(tray.rows, hasLength(2));
+      expect(first.unread, 2);
+      expect(second.unread, 4);
+      final next = Conversation.fromJson(summary(latest: 4, unread: 3));
+      tray.update([next, second]);
+      expect(tray.flashing, same(next));
+      next.unread = 0;
+      tray.update([next, second]);
+      expect(tray.flashing, isNull);
+      expect(tray.rows.single, same(second));
     },
   );
 

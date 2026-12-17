@@ -12,6 +12,7 @@ import '../../data/local_files.dart';
 import '../../ui/file_card.dart';
 import '../../ui/mention_button.dart';
 import '../../ui/message_scroll.dart';
+import '../../ui/message_selection.dart';
 import '../../ui/motion.dart';
 import '../../ui/media_bubble.dart';
 import 'thumbnail.dart';
@@ -27,7 +28,10 @@ import '../groups/group_dialog.dart';
 import '../groups/group_files.dart';
 import 'message_row.dart';
 import 'message_actions.dart';
+import 'forward_message.dart';
+import '../../ui/selection_bar.dart';
 import 'media_picker.dart';
+import 'sticker_panel.dart';
 import 'document_picker.dart';
 import 'attachment_confirmation.dart';
 import 'mentions.dart';
@@ -52,6 +56,8 @@ class ChatView extends StatefulWidget {
   State<ChatView> createState() => _ChatViewState();
 }
 
+enum _ComposerPanel { closed, attachments, emoji }
+
 class _ChatViewState extends State<ChatView> {
   final _messages = MessageScroll();
   ScrollController get scroll => _messages.controller;
@@ -62,7 +68,107 @@ class _ChatViewState extends State<ChatView> {
   late final draft = TextEditingController(text: t.draft);
   final focus = FocusNode();
   bool picking = false;
-  bool tray = false;
+  _ComposerPanel panel = _ComposerPanel.closed;
+  bool get tray => panel != _ComposerPanel.closed;
+  bool get emojiOpen => panel == _ComposerPanel.emoji;
+  TextSelection? _caret;
+  final _selected = <String, Message>{};
+  final _beforeDrag = <String, Message>{};
+  bool _batchBusy = false;
+  bool get selecting => _selected.isNotEmpty || _batchBusy;
+
+  void _toggleMessage(Message message) {
+    if (_batchBusy || !mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      panel = _ComposerPanel.closed;
+      if (_selected.remove(message.id) == null) _selected[message.id] = message;
+    });
+  }
+
+  void _selectArea(Rect area) {
+    if (_batchBusy || !selecting) return;
+    final items = t.messages;
+    final next = {..._beforeDrag};
+    for (final index in _messages.intersecting(area)) {
+      final n = items.length + t.pending.length - index - 1;
+      if (n < 0 || n >= items.length) continue;
+      final message = items[n];
+      if (!message.recalled) next[message.id] = message;
+    }
+    if (next.length == _selected.length &&
+        _selected.keys.every(next.containsKey)) {
+      return;
+    }
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(next);
+    });
+  }
+
+  void _cancelSelection() {
+    if (!_batchBusy) setState(_selected.clear);
+  }
+
+  Future<void> _batch({required bool recall}) async {
+    if (_batchBusy || _selected.isEmpty) return;
+    final messages = _selected.values.toList()
+      ..sort((a, b) => a.seq.compareTo(b.seq));
+    final action = recall ? '撤回' : '转发';
+    Timeline? target;
+    if (recall) {
+      if (!await confirm(
+        context,
+        '撤回这 ${messages.length} 条消息？',
+        '所有成员将看到撤回提示。已下载的附件副本仍会保留。',
+        '确认撤回',
+      )) {
+        return;
+      }
+    } else {
+      target = await chooseBatchRecipient(context, chat, t, messages);
+      if (target == null) return;
+    }
+    if (!mounted || chat.active != t) return;
+    setState(() => _batchBusy = true);
+    var done = 0;
+    String? failure;
+    try {
+      for (final message in messages) {
+        if (!mounted || chat.closed || chat.active != t) break;
+        try {
+          if (recall) {
+            await chat.recallMessage(t, message);
+          } else {
+            await chat.forwardMessage(t, message, target!);
+          }
+          done++;
+          _selected.remove(message.id);
+        } on ChatError catch (e) {
+          failure = e.message;
+          break;
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+    if (mounted && !chat.closed) {
+      chat.inform(
+        failure == null
+            ? '已$action $done 条消息'
+            : '已$action $done/${messages.length} 条，$failure',
+      );
+    }
+  }
+
+  Widget get _myAvatar => ChatAvatar(
+    chat,
+    chat.me.name,
+    chat.me.avatarUrl,
+    userId: chat.me.id,
+    size: 36,
+  );
   Timeline get t => widget.timeline;
   ChatController get chat => widget.chat;
   bool away = false;
@@ -91,6 +197,9 @@ class _ChatViewState extends State<ChatView> {
   void initState() {
     super.initState();
     scroll.addListener(_scroll);
+    draft.addListener(() {
+      if (draft.selection.isValid) _caret = draft.selection;
+    });
     focus.addListener(() {
       if (focus.hasFocus) _closeTray();
     });
@@ -98,6 +207,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    chat.conversationVisible(t, false);
     _entrance?.removeStatusListener(_routeStatus);
     scroll.dispose();
     draft.dispose();
@@ -195,12 +305,31 @@ class _ChatViewState extends State<ChatView> {
   void _friend(BuildContext source, Person p) =>
       UserDetails.show(source, chat, p);
 
-  Widget _attachments() {
+  Widget _composerPanel() {
+    final height =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom;
     final contents = !tray || chat.localOnly
         ? const SizedBox(width: double.infinity)
         : Padding(
             padding: const EdgeInsets.only(bottom: 14),
-            child: AttachmentTray(media: _media, file: _attach),
+            child: emojiOpen
+                ? SizedBox(
+                    height: (height * .40).clamp(98.0, 312.0),
+                    child: StickerPanel(
+                      store: chat.stickers,
+                      autoplay: chat.performance.autoplay,
+                      insert: _insertEmoji,
+                      backspace: () => _insertEmoji(''),
+                      send: (sticker) {
+                        if (!_acceptsFiles) return;
+                        chat.sendSticker(t, sticker);
+                        _bottom();
+                      },
+                      inform: chat.inform,
+                    ),
+                  )
+                : AttachmentTray(media: _media, file: _attach),
           );
     if (context.motion == Duration.zero) return contents;
     return AnimatedSize(
@@ -211,12 +340,48 @@ class _ChatViewState extends State<ChatView> {
   }
 
   void _closeTray() {
-    if (tray) setState(() => tray = false);
+    if (tray) setState(() => panel = _ComposerPanel.closed);
   }
 
   void _toggleTray() {
     focus.unfocus();
-    setState(() => tray = !tray);
+    setState(
+      () => panel = panel == _ComposerPanel.attachments
+          ? _ComposerPanel.closed
+          : _ComposerPanel.attachments,
+    );
+  }
+
+  TextSelection get _selection {
+    final saved = _caret;
+    return saved != null && saved.end <= draft.text.length
+        ? saved
+        : TextSelection.collapsed(offset: draft.text.length);
+  }
+
+  void _toggleEmoji() {
+    if (emojiOpen) {
+      _closeTray();
+      draft.selection = _selection;
+      focus.requestFocus();
+    } else {
+      focus.unfocus();
+      setState(() => panel = _ComposerPanel.emoji);
+    }
+  }
+
+  void _insertEmoji(String value) {
+    final range = _selection;
+    var start = range.start;
+    if (value.isEmpty && range.isCollapsed) {
+      if (start == 0) return;
+      start -= draft.text.substring(0, start).characters.last.length;
+    }
+    t.draft = draft.text.replaceRange(start, range.end, value);
+    draft.value = TextEditingValue(
+      text: t.draft,
+      selection: TextSelection.collapsed(offset: start + value.length),
+    );
   }
 
   Future<void> _chooseFiles() async {
@@ -242,6 +407,7 @@ class _ChatViewState extends State<ChatView> {
   }
 
   bool get _acceptsFiles =>
+      !selecting &&
       widget.workspaceVisible &&
       chat.active == t &&
       chat.canSend(t) &&
@@ -479,14 +645,24 @@ class _ChatViewState extends State<ChatView> {
             itemBuilder: (context, index) {
               final n = count - index - 1;
               if (n < 0) {
-                return Center(
-                  child: t.busyOlder
-                      ? const Busy()
-                      : TextButton(
-                          onPressed: () => chat.load(t, older: true),
-                          child: const Text('加载更早的消息'),
-                        ),
-                );
+                if (!t.busyOlder && !t.loading && t.error == null) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted &&
+                        chat.active == t &&
+                        scroll.hasClients &&
+                        scroll.position.extentAfter < 160 &&
+                        t.hasOlder &&
+                        !_jumping &&
+                        !t.loading &&
+                        !t.busyOlder &&
+                        t.error == null) {
+                      chat.load(t, older: true);
+                    }
+                  });
+                }
+                return t.busyOlder
+                    ? const Center(child: Busy())
+                    : const SizedBox(height: 1);
               }
               return Padding(
                 padding: const EdgeInsets.all(4),
@@ -511,7 +687,8 @@ class _ChatViewState extends State<ChatView> {
         key: ValueKey(item.clientId),
         mentions: mentions,
         mine: true,
-        text: item.text,
+        avatar: _myAvatar,
+        text: item.pendingText,
         name: chat.me.name,
         time: item.time,
         file: item.serverForward ? item.forward?.file : null,
@@ -546,7 +723,7 @@ class _ChatViewState extends State<ChatView> {
     }
     final row = MessageRow(
       key: ValueKey(m.id),
-      actions: MessageActions(chat, t, m),
+      actions: MessageActions(chat, t, m, select: _toggleMessage),
       editedAt: m.editedAt,
       name: person.name,
       file: m.file,
@@ -575,11 +752,13 @@ class _ChatViewState extends State<ChatView> {
         },
       ),
       mentions: mentions,
-      avatar: PersonAvatar(
-        chat,
-        person,
-        onMention: t.room.readOnly ? null : () => _mention(person),
-      ),
+      avatar: m.sender == chat.me.id
+          ? _myAvatar
+          : PersonAvatar(
+              chat,
+              person,
+              onMention: t.room.readOnly ? null : () => _mention(person),
+            ),
       mine: m.sender == chat.me.id,
       text: m.text,
       time: m.time,
@@ -590,7 +769,14 @@ class _ChatViewState extends State<ChatView> {
           m.time.difference(last.time).inMinutes > 5,
       showDay: day,
     );
-    if (_highlight != m.id) return row;
+    final selectable = SelectableMessageRow(
+      key: ValueKey('select-${m.id}'),
+      selecting: selecting,
+      checked: _selected.containsKey(m.id),
+      toggle: _batchBusy ? null : () => _toggleMessage(m),
+      child: row,
+    );
+    if (_highlight != m.id) return selectable;
     return TweenAnimationBuilder<double>(
       key: ValueKey('mention-${m.id}'),
       tween: Tween(begin: 1, end: 0),
@@ -600,7 +786,7 @@ class _ChatViewState extends State<ChatView> {
           setState(() => _highlight = null);
         }
       },
-      child: row,
+      child: selectable,
       builder: (context, value, child) => DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
@@ -617,7 +803,15 @@ class _ChatViewState extends State<ChatView> {
   Widget build(BuildContext context) {
     final ui = context.ui;
     final room = t.room;
+    _selected.removeWhere(
+      (_, m) => t.latestVersion(m).recalled || m.seq < room.visibleFrom,
+    );
     final seq = t.synced;
+    final visible =
+        widget.workspaceVisible &&
+        ModalRoute.isCurrentOf(context) == true &&
+        (_entrance?.isCompleted ?? true);
+    chat.conversationVisible(t, visible);
     final reminders = t.mentions.items
         .where((m) => m.seq > _dismissedThrough)
         .toList();
@@ -626,8 +820,7 @@ class _ChatViewState extends State<ChatView> {
       chat.markVisible(
         t,
         seq,
-        widget.workspaceVisible &&
-            (_entrance?.isCompleted ?? true) &&
+        visible &&
             !away &&
             !t.loading &&
             t.initialized &&
@@ -637,10 +830,12 @@ class _ChatViewState extends State<ChatView> {
     });
     final windows = Theme.of(context).platform == TargetPlatform.windows;
     final content = PopScope(
-      canPop: (!tray || room.readOnly) && widget.onBack == null,
+      canPop: !selecting && (!tray || room.readOnly) && widget.onBack == null,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (tray && !room.readOnly) {
+        if (selecting) {
+          _cancelSelection();
+        } else if (tray && !room.readOnly) {
           _closeTray();
         } else {
           widget.onBack?.call();
@@ -652,7 +847,13 @@ class _ChatViewState extends State<ChatView> {
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
             child: Row(
               children: [
-                if (widget.leading != null)
+                if (selecting)
+                  ToolButton(
+                    LucideIcons.x,
+                    '取消多选',
+                    _batchBusy ? null : _cancelSelection,
+                  )
+                else if (widget.leading != null)
                   widget.leading!
                 else
                   const SizedBox(width: 14),
@@ -736,7 +937,17 @@ class _ChatViewState extends State<ChatView> {
                                       builder: (context, bounds) =>
                                           MessageViewport(
                                             bounds.biggest,
-                                            child: _list(),
+                                            child: SelectionMarquee(
+                                              enabled:
+                                                  windows &&
+                                                  selecting &&
+                                                  !_batchBusy,
+                                              onStart: () => _beforeDrag
+                                                ..clear()
+                                                ..addAll(_selected),
+                                              onSelect: _selectArea,
+                                              child: _list(),
+                                            ),
                                           ),
                                     ),
                                   ),
@@ -775,7 +986,7 @@ class _ChatViewState extends State<ChatView> {
                                 ],
                               ),
                             ),
-                            if (room.readOnly)
+                            if (room.readOnly && !selecting)
                               Padding(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 10,
@@ -805,25 +1016,80 @@ class _ChatViewState extends State<ChatView> {
                                   ],
                                 ),
                               )
-                            else if (!chat.localOnly)
+                            else if (selecting || !chat.localOnly)
                               Padding(
                                 padding: const EdgeInsets.only(
                                   bottom: 14,
                                   top: 4,
                                 ),
-                                child: Composer(
-                                  attach: windows ? _chooseFiles : _toggleTray,
-                                  pasteImages: windows ? _pasteImages : null,
-                                  expanded: tray,
-                                  controller: draft,
-                                  focus: focus,
-                                  onChanged: _changed,
-                                  submit: _send,
-                                  enterToSend:
-                                      !Platform.isAndroid && !Platform.isIOS,
+                                child: Stack(
+                                  children: [
+                                    if (!room.readOnly && !chat.localOnly)
+                                      Visibility(
+                                        maintainSize: true,
+                                        maintainAnimation: true,
+                                        maintainState: true,
+                                        visible: !selecting,
+                                        child: Composer(
+                                          attach: windows
+                                              ? _chooseFiles
+                                              : _toggleTray,
+                                          pasteImages: windows
+                                              ? _pasteImages
+                                              : null,
+                                          expanded:
+                                              panel ==
+                                              _ComposerPanel.attachments,
+                                          emojiOpen: emojiOpen,
+                                          onEmoji: _toggleEmoji,
+                                          controller: draft,
+                                          focus: focus,
+                                          onChanged: _changed,
+                                          submit: _send,
+                                          enterToSend:
+                                              !Platform.isAndroid &&
+                                              !Platform.isIOS,
+                                        ),
+                                      )
+                                    else
+                                      const SizedBox(
+                                        height: 64,
+                                        width: double.infinity,
+                                      ),
+                                    if (selecting)
+                                      Positioned.fill(
+                                        child: SelectionBar(
+                                          count: _selected.length,
+                                          busy: _batchBusy,
+                                          cancel: _cancelSelection,
+                                          forward:
+                                              !chat.localOnly &&
+                                                  _selected.values.every(
+                                                    (m) =>
+                                                        chat.forwardError(
+                                                          t,
+                                                          m,
+                                                        ) ==
+                                                        null,
+                                                  )
+                                              ? () => _batch(recall: false)
+                                              : null,
+                                          recall:
+                                              chat.canSend(t) &&
+                                                  _selected.values.every(
+                                                    (m) => t.canRecall(
+                                                      m,
+                                                      chat.me.id,
+                                                    ),
+                                                  )
+                                              ? () => _batch(recall: true)
+                                              : null,
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
-                            if (!windows && !room.readOnly) _attachments(),
+                            if (!selecting && !room.readOnly) _composerPanel(),
                           ],
                         ),
                       ),

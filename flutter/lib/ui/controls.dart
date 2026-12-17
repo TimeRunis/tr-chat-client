@@ -45,8 +45,16 @@ class PresenceDot extends StatelessWidget {
 }
 
 class Avatar extends StatelessWidget {
-  const Avatar(this.name, {super.key, this.size = 36, this.icon, this.image});
+  const Avatar(
+    this.name, {
+    super.key,
+    this.size = 36,
+    this.icon,
+    this.image,
+    this.photo,
+  });
   final ImageProvider? image;
+  final Widget? photo;
   final String name;
   final IconData? icon;
   final double size;
@@ -61,18 +69,20 @@ class Avatar extends StatelessWidget {
       Color(0xffb55f53),
     ];
     final color = colors[name.runes.fold(0, (a, b) => a + b) % colors.length];
-    if (image != null) {
+    if (image != null || photo != null) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(
           icon == null ? size / 2 : size * .34,
         ),
-        child: Image(
-          image: image!,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => Avatar(name, size: size, icon: icon),
-        ),
+        child:
+            photo ??
+            Image(
+              image: image!,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Avatar(name, size: size, icon: icon),
+            ),
       );
     }
     return Container(

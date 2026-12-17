@@ -228,13 +228,13 @@ class ChatApi {
     await _request('DELETE', '/session');
   }
 
-  Future<Person> lookup(String account) async {
+  Future<Person> lookup(String id) async {
     try {
       return Person.fromJson(
-        await _request('GET', '/users', params: {'account': account}),
+        await _request('GET', '/users/${Uri.encodeComponent(id)}'),
       );
     } on ChatError catch (e) {
-      if (e.status == 404) throw const ChatError('找不到此账号', 404);
+      if (e.status == 404) throw const ChatError('找不到此用户 ID', 404);
       rethrow;
     }
   }
@@ -242,6 +242,49 @@ class ChatApi {
   Future<Person> renameProfile(String name) async => Person.fromJson(
     await _request('PATCH', '/users/me', body: {'displayName': name}),
   );
+
+  Future<Sticker> addSticker(String sourceFileId) async {
+    try {
+      return Sticker.fromJson(
+        await _request(
+          'POST',
+          '/stickers',
+          body: {'sourceFileId': sourceFileId},
+        ),
+      );
+    } on ChatError catch (e) {
+      throw switch (e.code) {
+        'STICKER_LIMIT' => const ChatError('已到收藏上限，请先删除部分表情', 409),
+        'STICKER_TOO_LARGE' => const ChatError('图片超过表情收藏大小限制', 413),
+        'STICKER_FORMAT' => const ChatError('不支持收藏此图片格式', 415),
+        _ => e,
+      };
+    }
+  }
+
+  Future<List<Sticker>> stickers() async {
+    final items = <String, Sticker>{};
+    String? cursor;
+    final seen = <String>{};
+    do {
+      final page = await _request(
+        'GET',
+        '/stickers',
+        params: {'limit': '30', 'cursor': ?cursor},
+      );
+      for (final row in (page['items'] as List).cast<Json>()) {
+        final sticker = Sticker.fromJson(row);
+        items[sticker.id] = sticker;
+      }
+      cursor = page['hasMore'] == true ? page['nextCursor'] : null;
+    } while (cursor != null && cursor.isNotEmpty && seen.add(cursor));
+    return items.values.toList();
+  }
+
+  Future<void> removeStickers(List<String> ids) async {
+    if (ids.isEmpty) return;
+    await _request('POST', '/stickers/batch-delete', body: {'stickerIds': ids});
+  }
 
   Future<List<Invitation>> invitations() async {
     final items = <Invitation>[];

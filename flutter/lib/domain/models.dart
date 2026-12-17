@@ -70,10 +70,29 @@ bool isPhotoshopDocument(String name) {
   return lower.endsWith('.psd') || lower.endsWith('.psb');
 }
 
+class Sticker {
+  final String id, mediaType;
+  final int size;
+  final bool animated;
+  Sticker.fromJson(Json j)
+    : id = j['stickerId'].toString(),
+      mediaType = j['mediaType'],
+      size = int.parse(j['size'].toString()),
+      animated = j['isAnimated'] == true;
+
+  String get extension => switch (mediaType) {
+    'image/gif' => 'gif',
+    'image/webp' => 'webp',
+    'image/jpeg' => 'jpg',
+    'image/bmp' => 'bmp',
+    _ => 'png',
+  };
+}
+
 class Attachment {
   final String id, name, mediaType;
   final int size;
-  final bool isAnimated, isInvalid;
+  final bool isAnimated, isInvalid, isSticker;
   static const autoImageLimit = 5 * 1024 * 1024;
   bool get previewOnly => image && size > autoImageLimit;
   bool get autoAnimate => image && isAnimated && !previewOnly;
@@ -84,6 +103,7 @@ class Attachment {
     this.mediaType, {
     this.isAnimated = false,
     this.isInvalid = false,
+    this.isSticker = false,
   });
   factory Attachment.fromJson(Json j) => Attachment(
     j['fileId'],
@@ -92,6 +112,7 @@ class Attachment {
     j['mediaType'] ?? binaryMediaType,
     isAnimated: j['isAnimated'] == true,
     isInvalid: j['isInvalid'] == true,
+    isSticker: j['isSticker'] == true,
   );
   Json toJson() => {
     'fileId': id,
@@ -100,6 +121,7 @@ class Attachment {
     'mediaType': mediaType,
     'isAnimated': isAnimated,
     if (isInvalid) 'isInvalid': true,
+    if (isSticker) 'isSticker': true,
   };
   bool get image =>
       mediaType.startsWith('image/') && !isPhotoshopDocument(name);
@@ -111,6 +133,8 @@ class Attachment {
       : FileCategory.file;
   String get preview => isInvalid
       ? '[附件已失效]'
+      : isSticker
+      ? '[表情]'
       : image
       ? '[图片]'
       : video
@@ -372,6 +396,8 @@ class Outgoing {
   PendingFile? file;
   // Retain the source for visibility checks even after switching to a cached upload.
   final PendingForward? forward;
+  final String? stickerId;
+  String get pendingText => stickerId == null ? text : '[表情]';
   bool get serverForward => forward != null && file == null;
   final String roomId, membership, text;
   String clientId;
@@ -387,7 +413,11 @@ class Outgoing {
     this.state = Delivery.sending,
     this.file,
     this.forward,
-  }) : assert(forward == null || text == '');
+    this.stickerId,
+  }) : assert(forward == null || text == ''),
+       assert(
+         stickerId == null || (forward == null && file == null && text == ''),
+       );
   factory Outgoing.fromJson(Json j) => Outgoing(
     j['conversationId'],
     j['membershipId'],
@@ -395,6 +425,7 @@ class Outgoing {
     j['text'],
     DateTime.parse(j['time']).toLocal(),
     state: Delivery.failed,
+    stickerId: j['stickerId'],
     file: j['upload'] == null ? null : PendingFile.fromJson(j['upload']),
     forward: j['forward'] == null
         ? null
@@ -403,7 +434,10 @@ class Outgoing {
   Json get body => {
     'membershipId': membership,
     'clientMessageId': clientId,
-    if (serverForward)
+    if (stickerId != null) ...{
+      'type': 'sticker',
+      'stickerId': stickerId,
+    } else if (serverForward)
       'sourceFileId': forward!.file.id
     else if (file == null) ...{
       'text': text,
@@ -419,6 +453,7 @@ class Outgoing {
     'text': text,
     if (file != null) 'upload': file!.toJson(),
     if (forward != null) 'forward': forward!.toJson(),
+    'stickerId': ?stickerId,
     'conversationId': roomId,
     'time': time.toUtc().toIso8601String(),
   };

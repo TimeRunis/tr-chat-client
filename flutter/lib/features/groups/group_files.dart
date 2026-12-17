@@ -31,8 +31,11 @@ class GroupFiles extends StatefulWidget {
 
 class _FileList {
   final items = <GroupFile>[];
+  final seen = <String>{};
   String? cursor, error;
-  bool loaded = false, busy = false;
+  bool loaded = false;
+  Future<void>? pending;
+  bool get busy => pending != null;
   bool grid = true;
 }
 
@@ -84,13 +87,14 @@ class _GroupFilesState extends State<GroupFiles> {
     }
   }
 
-  Future<void> load({bool refresh = false}) async {
+  Future<void> load({bool refresh = false}) {
     final list = current;
-    if (list.busy || !chat.repo.owns(timeline)) return;
-    setState(() {
-      list.busy = true;
-      list.error = null;
-    });
+    if (!chat.repo.owns(timeline)) return Future.value();
+    return list.pending ??= _fetch(list, refresh);
+  }
+
+  Future<void> _fetch(_FileList list, bool refresh) async {
+    setState(() => list.error = null);
     try {
       final page = await chat.groupFiles(
         timeline,
@@ -98,17 +102,49 @@ class _GroupFilesState extends State<GroupFiles> {
         refresh ? null : list.cursor,
       );
       if (!mounted || !chat.repo.owns(timeline)) return;
-      if (refresh) list.items.clear();
+      if (refresh) {
+        list.items.clear();
+        list.seen.clear();
+      }
+      final ids = list.items.map((item) => item.messageId).toSet();
       list.items.addAll(
-        page.items.where((item) => !timeline.isRecalled(item.messageId)),
+        page.items.where(
+          (item) =>
+              !timeline.isRecalled(item.messageId) && ids.add(item.messageId),
+        ),
       );
-      list.cursor = page.next;
+      final next = page.next;
+      list.cursor = next != null && next.isNotEmpty && list.seen.add(next)
+          ? next
+          : null;
       list.loaded = true;
     } on ChatError catch (e) {
       list.error = e.message;
     } finally {
-      if (mounted) setState(() => list.busy = false);
+      if (mounted) setState(() => list.pending = null);
     }
+  }
+
+  // The footer enters the viewport cache just before the last row becomes
+  // visible. Short pages trigger it too, even before the first scroll gesture.
+  Widget _moreFiles(_FileList list) {
+    final cursor = list.cursor;
+    return SliverLayoutBuilder(
+      builder: (_, bounds) {
+        if (bounds.remainingCacheExtent > 0) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                current == list &&
+                list.cursor == cursor &&
+                list.error == null &&
+                !list.busy) {
+              load();
+            }
+          });
+        }
+        return const SliverToBoxAdapter(child: SizedBox(height: 1));
+      },
+    );
   }
 
   void select(int index) {
@@ -116,20 +152,39 @@ class _GroupFilesState extends State<GroupFiles> {
     if (!current.loaded) load();
   }
 
-  void open(GroupFile item) => openAttachment(
-    context,
-    chat,
-    timeline,
-    item.messageId,
-    item.file,
-    files: current.items,
-    showGrid: (gallery) {
-      if (!mounted) return;
-      select(FileCategory.image.index);
-      setState(() => current.grid = true);
-      Navigator.pop(gallery);
-    },
-  );
+  void open(GroupFile item) {
+    // Share the same in-flight request and cursor as the grid. A page in
+    // "All" may contain no photos, so an empty page is not the end.
+    final list = current;
+    var offset = list.items.length;
+    Future<List<GroupFile>?> nextFiles() async {
+      if (!mounted || current != list) return null;
+      if (offset >= list.items.length) {
+        if (!list.busy && list.cursor == null) return null;
+        await load();
+      }
+      if (!mounted || list != current || list.error != null) return null;
+      final page = list.items.skip(offset).toList();
+      offset = list.items.length;
+      return page;
+    }
+
+    openAttachment(
+      context,
+      chat,
+      timeline,
+      item.messageId,
+      item.file,
+      files: list.items,
+      nextFiles: nextFiles,
+      showGrid: (gallery) {
+        if (!mounted) return;
+        select(FileCategory.image.index);
+        setState(() => current.grid = true);
+        Navigator.pop(gallery);
+      },
+    );
+  }
 
   Widget forwardable(GroupFile item, Widget child) {
     void forward() => showForwardMessage(context, chat, timeline, item);
@@ -261,14 +316,7 @@ class _GroupFilesState extends State<GroupFiles> {
                         ),
                       )
                     else if (list.cursor != null && list.error == null)
-                      SliverToBoxAdapter(
-                        child: Center(
-                          child: TextButton(
-                            onPressed: load,
-                            child: const Text('加载更多'),
-                          ),
-                        ),
-                      ),
+                      _moreFiles(list),
                   ],
                 ),
         ),

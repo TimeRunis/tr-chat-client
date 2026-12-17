@@ -8,9 +8,11 @@ import '../../domain/models.dart';
 import '../../domain/timeline.dart';
 import '../../ui/controls.dart';
 import '../../ui/theme.dart';
+import '../../ui/menu_row.dart';
 import '../chat/people.dart';
 import '../chat/chat_avatar.dart';
 import 'history_policy.dart';
+import 'friend_picker.dart';
 import 'join_group.dart';
 import 'join_requests.dart';
 import 'group_files.dart';
@@ -28,7 +30,7 @@ class _GroupDialogState extends State<GroupDialog> {
   ChatController get chat => widget.chat;
   Timeline get t => widget.timeline;
   late final title = TextEditingController(text: t.room.title);
-  final account = TextEditingController();
+  final userId = TextEditingController();
   bool busy = false;
   String? error, info;
   @override
@@ -40,7 +42,7 @@ class _GroupDialogState extends State<GroupDialog> {
   @override
   void dispose() {
     title.dispose();
-    account.dispose();
+    userId.dispose();
     super.dispose();
   }
 
@@ -78,62 +80,65 @@ class _GroupDialogState extends State<GroupDialog> {
     final me = p.id == chat.me.id;
     final role = t.room.canChangeRole(p);
     final remove = t.room.canRemove(p);
-    return Row(
-      children: [
-        if (me)
-          SizedBox.square(
-            dimension: 44,
-            child: Center(
-              child: ChatAvatar(
-                chat,
-                p.name,
-                chat.me.avatarUrl,
-                size: 32,
-                userId: p.id,
-              ),
-            ),
-          )
-        else
-          PersonAvatar(chat, p, onMention: () => Navigator.pop(context, p)),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            me ? '${p.name}（我）' : p.name,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        Text(p.roleName, style: context.ui.caption),
-        if (!chat.localOnly && !me && (role || remove))
-          PopupMenuButton<String>(
-            enabled: !busy,
-            tooltip: '管理成员',
-            icon: const Icon(LucideIcons.ellipsis, size: 18),
-            itemBuilder: (_) => [
-              if (role)
-                PopupMenuItem(
-                  value: 'role',
-                  child: Text(p.role == 'admin' ? '撤销管理员' : '设为管理员'),
+    return Padding(
+      padding: MenuRow.inset,
+      child: Row(
+        children: [
+          if (me)
+            SizedBox.square(
+              dimension: 44,
+              child: Center(
+                child: ChatAvatar(
+                  chat,
+                  p.name,
+                  chat.me.avatarUrl,
+                  size: 32,
+                  userId: p.id,
                 ),
-              if (remove)
-                const PopupMenuItem(value: 'remove', child: Text('移出群聊')),
-            ],
-            onSelected: (value) async {
-              if (value == 'role') {
-                await _run(() => chat.setAdmin(t, p));
-              } else if (await confirm(
-                    context,
-                    '移出群聊？',
-                    '确认将 ${p.name} 移出群聊？',
-                    '移出',
-                  ) &&
-                  mounted) {
-                await _run(() => chat.remove(t, p.id));
-              }
-            },
-          )
-        else
-          const SizedBox(height: 46),
-      ],
+              ),
+            )
+          else
+            PersonAvatar(chat, p, onMention: () => Navigator.pop(context, p)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              me ? '${p.name}（我）' : p.name,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Text(p.roleName, style: context.ui.caption),
+          if (!chat.localOnly && !me && (role || remove))
+            PopupMenuButton<String>(
+              enabled: !busy,
+              tooltip: '管理成员',
+              icon: const Icon(LucideIcons.ellipsis, size: 18),
+              itemBuilder: (_) => [
+                if (role)
+                  PopupMenuItem(
+                    value: 'role',
+                    child: Text(p.role == 'admin' ? '撤销管理员' : '设为管理员'),
+                  ),
+                if (remove)
+                  const PopupMenuItem(value: 'remove', child: Text('移出群聊')),
+              ],
+              onSelected: (value) async {
+                if (value == 'role') {
+                  await _run(() => chat.setAdmin(t, p));
+                } else if (await confirm(
+                      context,
+                      '移出群聊？',
+                      '确认将 ${p.name} 移出群聊？',
+                      '移出',
+                    ) &&
+                    mounted) {
+                  await _run(() => chat.remove(t, p.id));
+                }
+              },
+            )
+          else
+            const SizedBox(height: 46),
+        ],
+      ),
     );
   }
 
@@ -148,6 +153,7 @@ class _GroupDialogState extends State<GroupDialog> {
         '群聊信息',
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
           children: [
             GroupAvatar(chat, t),
             Row(
@@ -183,29 +189,43 @@ class _GroupDialogState extends State<GroupDialog> {
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
               TextField(
-                controller: account,
+                controller: userId,
+                keyboardType: TextInputType.number,
                 enabled: !busy,
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) => setState(() {
+                  info = null;
+                  error = null;
+                }),
                 decoration: InputDecoration(
-                  hintText: '输入账号邀请成员',
+                  hintText: '输入用户 ID 邀请成员',
                   suffixIcon: ToolButton(
                     LucideIcons.userPlus,
                     '邀请成员',
-                    account.text.trim().isEmpty
+                    userId.text.trim().isEmpty
                         ? null
                         : () => _run(() async {
-                            final user = await chat.lookup(account.text);
+                            final user = await chat.lookup(userId.text);
                             if (!mounted) return;
                             await chat.invite(t, user.id);
                             if (mounted) {
-                              account.clear();
+                              userId.clear();
                               info = '已邀请 ${user.name} 加入群聊，等待对方确认';
                             }
                           }),
                   ),
                 ),
+              ),
+              InviteFriend(
+                chat,
+                t.members,
+                busy
+                    ? null
+                    : (p) => setState(() {
+                        userId.text = p.id;
+                        info = '已选择 ${p.name}，点击邀请成员发送邀请';
+                        error = null;
+                      }),
               ),
             ],
             if (error != null) ErrorLine(error!),
@@ -244,38 +264,38 @@ class _GroupDialogState extends State<GroupDialog> {
                       },
               ),
               PanelAnchor(
-                builder: (source) => ListTile(
-                  contentPadding: EdgeInsets.zero,
+                builder: (source) => MenuRow(
+                  '入群审批',
                   leading: Badge(
                     isLabelVisible: chat.groupsAwaitingReview.contains(
                       t.room.id,
                     ),
                     child: const Icon(LucideIcons.userRoundPlus, size: 20),
                   ),
-                  title: const Text('入群审批', style: TextStyle(fontSize: 14)),
                   trailing: const Icon(LucideIcons.chevronRight, size: 18),
                   onTap: () => showJoinRequests(source, chat, t),
                 ),
               ),
             ],
-            ListTile(
-              contentPadding: EdgeInsets.zero,
+            MenuRow(
+              '群文件',
               leading: const Icon(LucideIcons.folderOpen, size: 20),
-              title: const Text('群文件', style: TextStyle(fontSize: 14)),
               trailing: const Icon(LucideIcons.chevronRight, size: 18),
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute<void>(builder: (_) => GroupFiles(chat, t)),
               ),
             ),
-            const SizedBox(height: 12),
-            Text('群成员 · ${t.members.length}', style: context.ui.caption),
-            const SizedBox(height: 4),
+            Padding(
+              padding: MenuRow.inset,
+              child: Text(
+                '群成员 · ${t.members.length}',
+                style: context.ui.caption,
+              ),
+            ),
             for (final p in t.members) _member(p),
-            const SizedBox(height: 12),
             if (!chat.localOnly) ...[
               const Divider(),
-              const SizedBox(height: 8),
               TextButton(
                 onPressed: busy ? null : _leave,
                 style: TextButton.styleFrom(foregroundColor: context.ui.danger),

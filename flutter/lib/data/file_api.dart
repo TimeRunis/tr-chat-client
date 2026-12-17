@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
@@ -162,6 +163,48 @@ class FileApi {
     return _preview(url.substring('/api/v1'.length), CancelToken());
   }
 
+  // A staged file can be retried or polled several times under the same ID.
+  // Keep the digest only while the pending upload is alive.
+  final _uploadHashes =
+      Expando<({String id, DateTime modified, String digest})>();
+
+  Future<String> _uploadHash(
+    PendingFile file,
+    File source,
+    CancelToken token,
+  ) async {
+    void checkCancelled() {
+      if (token.isCancelled) throw const ChatError('上传已取消', 499);
+    }
+
+    checkCancelled();
+    final stat = await source.stat();
+    const changed = ChatError('原文件已更改，请重新选择', 400);
+    if (stat.type != FileSystemEntityType.file || stat.size != file.size) {
+      throw changed;
+    }
+    final previous = _uploadHashes[file];
+    if (previous != null && previous.id == file.uploadId) {
+      if (previous.modified != stat.modified) throw changed;
+      return previous.digest;
+    }
+
+    // Always hash the entire staged payload, even when resuming at an offset.
+    final bytes = source.openRead().map((chunk) {
+      checkCancelled();
+      return chunk;
+    });
+    final digest = (await sha256.bind(bytes).first).toString();
+    checkCancelled();
+    if (await source.lastModified() != stat.modified) throw changed;
+    _uploadHashes[file] = (
+      id: file.uploadId,
+      modified: stat.modified,
+      digest: digest,
+    );
+    return digest;
+  }
+
   Future<UploadStatus> upload(
     Outgoing item, {
     required bool check,
@@ -181,6 +224,7 @@ class FileApi {
           'size': '${file.size}',
           'mediaType': file.mime ?? mediaMime(file.name),
           'isAnimated': file.isAnimated,
+          'sha256': await _uploadHash(file, source, token),
         },
         file.size,
         (start, end) async* {
@@ -297,12 +341,33 @@ class FileApi {
     File target,
     CancelToken token,
     void Function(double) progress,
+  ) => _download(
+    '/files/${file.id}/content',
+    file.size,
+    target,
+    token,
+    progress,
+  );
+
+  Future<void> downloadSticker(Sticker sticker, File target) => _download(
+    '/stickers/${Uri.encodeComponent(sticker.id)}/content',
+    sticker.size,
+    target,
+    CancelToken(),
+    (_) {},
+  );
+
+  Future<void> _download(
+    String path,
+    int size,
+    File target,
+    CancelToken token,
+    void Function(double) progress,
   ) async {
     try {
-      final path = '/files/${file.id}/content';
       var offset = await target.exists() ? await target.length() : 0;
-      if (offset == file.size && offset > 0) return;
-      if (offset > file.size) offset = 0;
+      if (offset == size && offset > 0) return;
+      if (offset > size) offset = 0;
       var result = await _read(path, token, offset: offset);
       if (result.statusCode == 416) {
         await result.data!.stream.drain<void>();
@@ -310,7 +375,7 @@ class FileApi {
       }
       if (result.statusCode == 206) {
         final range = result.headers.value('content-range');
-        if (range != 'bytes $offset-${file.size - 1}/${file.size}') {
+        if (range != 'bytes $offset-${size - 1}/$size') {
           await result.data!.stream.listen(null).cancel();
           throw const ChatError('续传文件范围不匹配', 409);
         }
@@ -324,15 +389,15 @@ class FileApi {
         await sink.addStream(
           result.data!.stream.map((chunk) {
             offset += chunk.length;
-            if (offset > file.size) throw const ChatError('文件大小不匹配', 409);
-            progress(offset / file.size);
+            if (offset > size) throw const ChatError('文件大小不匹配', 409);
+            progress(offset / size);
             return chunk;
           }),
         );
       } finally {
         await sink.close();
       }
-      if (offset != file.size || await target.length() != file.size) {
+      if (offset != size || await target.length() != size) {
         throw const ChatError('文件不完整，请重新下载');
       }
     } on DioException catch (e) {

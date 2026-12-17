@@ -112,9 +112,7 @@ class _UserDetailsState extends State<UserDetails> {
         if (result.state == 'pending' && result.invitee == chat.me.id) {
           showInbox(context, chat);
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(applicationStatus(result, chat.me.id))),
-          );
+          chat.inform(applicationStatus(result, chat.me.id));
         }
       }
     } on ChatError catch (e) {

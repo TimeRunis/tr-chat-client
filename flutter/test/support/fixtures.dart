@@ -381,6 +381,15 @@ class PreviewApi extends ChatApi {
     if (fail) throw const ChatError('发送失败', 400);
     final page = messages[item.roomId]!;
     Attachment? attachment = files.metadata[item.file?.fileId];
+    if (item.stickerId != null) {
+      attachment = Attachment(
+        ChatApi.newId(),
+        'sticker.png',
+        300,
+        'image/png',
+        isSticker: true,
+      );
+    }
     if (item.serverForward) {
       final source = item.forward!.file;
       final id = ChatApi.newId();
@@ -526,6 +535,13 @@ class PreviewApi extends ChatApi {
 
 class PreviewFiles implements FileApi {
   PreviewFiles({this.rows = const []});
+  @override
+  Future<void> downloadSticker(Sticker sticker, File target) async {
+    final source = paths[sticker.id];
+    if (source == null) throw const ChatError('表情不存在', 404);
+    await source.copy(target.path);
+  }
+
   final List<Json> rows;
   final avatars = <String, Uint8List>{};
   @override

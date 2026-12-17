@@ -8,6 +8,38 @@ import 'package:tr_chat/domain/models.dart';
 import 'support/fixtures.dart';
 
 void main() {
+  test(
+    'private chat and group invites resolve numeric IDs via the user path',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final api = ChatApi(Uri.parse('http://127.0.0.1:${server.port}'), 'test');
+      addTearDown(() async {
+        api.close();
+        await server.close(force: true);
+      });
+      server.listen((request) async {
+        expect(request.method, 'GET');
+        expect(request.uri.toString(), '/api/v1/users/9007199254740993');
+        expect(request.headers.value('authorization'), 'Bearer test');
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'data': {
+              'userId': '9007199254740993',
+              'displayName': '小陈',
+              'online': true,
+            },
+          }),
+        );
+        await request.response.close();
+      });
+      final user = await api.lookup('9007199254740993');
+      expect(user.id, '9007199254740993');
+      expect(user.name, '小陈');
+      expect(user.online, isTrue);
+    },
+  );
+
   test('group lookup, apply, paging, review and policy match v9', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final api = ChatApi(Uri.parse('http://127.0.0.1:${server.port}'), 'test');

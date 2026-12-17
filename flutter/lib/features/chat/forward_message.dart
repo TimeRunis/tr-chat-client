@@ -30,13 +30,28 @@ Future<void> showForwardMessage(
   } on ChatError catch (e) {
     feedback = e.message;
   }
-  if (messenger.mounted && !chat.closed) {
+  if (chat.closed) return;
+  if (message is GroupFile && messenger.mounted) {
     messenger.showSnackBar(SnackBar(content: Text(feedback)));
+  } else {
+    chat.inform(feedback);
   }
 }
 
+Future<Timeline?> chooseBatchRecipient(
+  BuildContext context,
+  ChatController chat,
+  Timeline source,
+  List<Message> messages,
+) => showPanel<Timeline>(
+  context: context,
+  builder: (_) =>
+      _ForwardMessage(chat, source, messages.first, batch: messages),
+);
+
 class _ForwardMessage extends StatefulWidget {
-  const _ForwardMessage(this.chat, this.source, this.message);
+  const _ForwardMessage(this.chat, this.source, this.message, {this.batch});
+  final List<Message>? batch;
   final ChatController chat;
   final Timeline source;
   final ForwardSource message;
@@ -87,7 +102,11 @@ class _ForwardMessageState extends State<_ForwardMessage> {
     builder: (context, _) {
       final chat = widget.chat;
       final message = widget.message;
-      final error = chat.forwardError(widget.source, message);
+      final batch = widget.batch;
+      final error = (batch ?? <ForwardSource>[message])
+          .map((m) => chat.forwardError(widget.source, m))
+          .whereType<String>()
+          .firstOrNull;
       if (error != null) return PanelDialog('转发', ErrorLine(error));
       final external = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -109,13 +128,15 @@ class _ForwardMessageState extends State<_ForwardMessage> {
         return RecipientPicker(
           chat,
           title: '转发到',
-          preview: file == null
+          preview: batch != null
+              ? '按时间顺序逐条转发 ${batch.length} 条消息'
+              : file == null
               ? message.forwardText
               : '${file.name} · ${readableSize(file.size)}',
           onSelected: (t) {
             if (!sharing) setState(() => recipient = t);
           },
-          extra: external,
+          extra: batch == null ? external : null,
         );
       }
       final available = chat.canSend(target);
@@ -126,7 +147,9 @@ class _ForwardMessageState extends State<_ForwardMessage> {
           children: [
             RecipientTile(chat, target),
             const SizedBox(height: 8),
-            if (file != null)
+            if (batch != null)
+              Text('将按时间顺序逐条发送 ${batch.length} 条消息')
+            else if (file != null)
               FileCard(
                 file.name,
                 file.size,

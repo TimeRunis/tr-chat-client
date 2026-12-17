@@ -11,11 +11,12 @@ class MessageBanner extends StatefulWidget {
     super.key,
     required this.title,
     required this.body,
-    required this.onOpen,
+    this.onOpen,
     required this.onClose,
   });
   final String title, body;
-  final VoidCallback onOpen, onClose;
+  final VoidCallback? onOpen;
+  final VoidCallback onClose;
 
   @override
   State<MessageBanner> createState() => _MessageBannerState();
@@ -46,12 +47,15 @@ class _MessageBannerState extends State<MessageBanner> {
         const SizedBox(width: 10),
         Expanded(
           child: Text(
-            '${widget.title}  ${widget.body}',
+            widget.title.isEmpty
+                ? widget.body
+                : '${widget.title}  ${widget.body}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        TextButton(onPressed: widget.onOpen, child: const Text('查看')),
+        if (widget.onOpen != null)
+          TextButton(onPressed: widget.onOpen, child: const Text('查看')),
         IconButton(
           tooltip: '关闭提醒',
           icon: const Icon(LucideIcons.x, size: 17),

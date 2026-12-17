@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'chat_controller.dart';
+import 'desktop_tray.dart';
 import '../ui/window_frame.dart';
+import '../ui/tray_menu.dart';
 import '../ui/controls.dart';
 
 class WindowPreferences {
@@ -30,19 +33,52 @@ class WindowPreferences {
 }
 
 class DesktopWindow extends StatefulWidget {
-  const DesktopWindow(this.child, {required this.navigator, super.key});
+  const DesktopWindow(
+    this.child, {
+    required this.navigator,
+    this.chat,
+    super.key,
+  });
   final Widget child;
+  final ChatController? chat;
   final GlobalKey<NavigatorState> navigator;
+  static final focused = ValueNotifier<bool>(false);
   static const channel = MethodChannel('tr_chat/window');
 
-  static Widget wrap(GlobalKey<NavigatorState> navigator, Widget? child) =>
-      Platform.isWindows ? DesktopWindow(child!, navigator: navigator) : child!;
+  static Widget wrap(
+    GlobalKey<NavigatorState> navigator,
+    Widget? child, [
+    ChatController? chat,
+  ]) => Platform.isWindows
+      ? DesktopWindow(child!, navigator: navigator, chat: chat)
+      : child!;
 
   @override
   State<DesktopWindow> createState() => _DesktopWindowState();
 }
 
 class _DesktopWindowState extends State<DesktopWindow> {
+  DesktopTray? tray;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _updateTray();
+  }
+
+  @override
+  void didUpdateWidget(DesktopWindow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _updateTray();
+  }
+
+  void _updateTray() {
+    if (widget.chat != tray?.chat) {
+      tray?.dispose();
+      tray = widget.chat == null ? null : DesktopTray(widget.chat!, channel);
+    }
+    tray?.updateTheme(context);
+  }
+
   bool maximized = false;
   bool asking = false;
   static const channel = DesktopWindow.channel;
@@ -53,10 +89,38 @@ class _DesktopWindowState extends State<DesktopWindow> {
     super.initState();
     owner = this;
     channel.setMethodCallHandler((call) async {
+      if (call.method == 'trayRender') {
+        final request = call.arguments as List<Object?>;
+        if (tray != null) {
+          await tray!.render(request);
+        } else if (mounted) {
+          final pixels = await trayPixels(
+            view: View.of(context),
+            theme: Theme.of(context),
+            size: TrayMenu.size(request[2] as int),
+            scale: (request[3] as int) / 96,
+            child: const TrayMenu(cards: [], count: 0, flashing: false),
+          );
+          if (mounted && tray == null) {
+            await channel.invokeMethod<void>('trayPixels', [
+              request.first,
+              pixels,
+            ]);
+          }
+        }
+      }
+      if (call.method == 'trayIgnore') tray?.ignore();
+      if (call.method == 'trayOpen') tray?.open(call.arguments as String);
+      if (call.method == 'focused') {
+        DesktopWindow.focused.value = call.arguments as bool;
+      }
       if (call.method == 'maximized') update(call.arguments as bool);
       if (call.method == 'requestClose') await requestClose();
     });
     channel.invokeMethod<bool>('maximized').then(update);
+    channel.invokeMethod<bool>('focused').then((active) {
+      if (mounted && active != null) DesktopWindow.focused.value = active;
+    });
   }
 
   Future<void> requestClose() async {
@@ -110,6 +174,7 @@ class _DesktopWindowState extends State<DesktopWindow> {
 
   @override
   void dispose() {
+    tray?.dispose();
     if (owner == this) {
       owner = null;
       channel.setMethodCallHandler(null);

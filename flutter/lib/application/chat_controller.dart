@@ -6,6 +6,7 @@ import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart';
 
 import '../data/chat_api.dart';
+import '../data/sticker_store.dart';
 import '../data/chat_repository.dart';
 import '../data/device_notifications.dart';
 import '../data/live_connection.dart';
@@ -37,6 +38,9 @@ class ChatController extends ChangeNotifier {
   }
   bool _localOnly;
   late final MessageAlerts alerts;
+  late final stickers = StickerStore(repo.outbox.key, repo.api);
+  Future<Sticker> addSticker(String fileId) =>
+      _action(() => repo.api.addSticker(fileId));
   late final appearance = Appearance(repo.outbox);
   late final performance = PerformanceSettings(repo.outbox);
   late final updates = UpdateSchedule(repo.outbox.store);
@@ -123,10 +127,46 @@ class ChatController extends ChangeNotifier {
   final sentInvitations = <String, String>{};
   String? notice;
 
-  Future<void> refreshInbox() async {
+  void inform(String text) {
+    notice = text;
+    _notify();
+  }
+
+  void clearNotice(String text) {
+    if (notice != text || closed) return;
+    notice = null;
+    _notify();
+  }
+
+  final inboxNotices = <String>[];
+  void _inboxNotice(String text) {
+    inboxNotices.insert(0, text);
+    if (inboxNotices.length > 50) inboxNotices.removeLast();
+    notice = text;
+  }
+
+  int get inboxCount =>
+      inbox.where((i) => i.state == 'pending').length +
+      groupsAwaitingReview
+          .where((id) => repo.rooms[id]?.room.canManage == true)
+          .length;
+
+  Iterable<Timeline> get managedGroups => repo.rooms.values.where(
+    (t) => t.room.group && t.room.canManage && !t.room.openJoin,
+  );
+
+  Future<void> _refreshReviews(int revision) async {
+    for (final group in managedGroups.toList()) {
+      if (closed || localOnly || revision != _inboxRevision) return;
+      await refreshReviewBadge(group);
+    }
+  }
+
+  Future<void> refreshInbox({bool reviews = false}) async {
     if (closed || localOnly) return;
     loadingInbox = true;
     final revision = ++_inboxRevision;
+    if (reviews) unawaited(_refreshReviews(revision));
     try {
       final next = await repo.api.invitations();
       if (closed || revision != _inboxRevision) return;
@@ -252,6 +292,13 @@ class ChatController extends ChangeNotifier {
     sync();
   }
 
+  void networkAvailable() {
+    if (closed || !_connectedInBackground) return;
+    _reconnect?.cancel();
+    live.pause();
+    start();
+  }
+
   void visibility(bool visible) {
     if (foreground == visible || closed) return;
     foreground = visible;
@@ -259,9 +306,9 @@ class ChatController extends ChangeNotifier {
       if (Platform.isIOS) {
         unawaited(alerts.resume().then((_) => start()));
       } else {
+        if (Platform.isAndroid) unawaited(alerts.resume());
         start();
       }
-      if (active case final t?) alerts.dismiss(t.room);
     } else {
       alerts.banner = null;
       unawaited(alerts.checkpoint());
@@ -320,10 +367,13 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<Person> lookup(String account) => _action(() async {
-    final user = await repo.api.lookup(account.trim());
-    if (user.id == me.id) throw const ChatError('请填写其他人的账号', 400);
-    return user;
+  Future<Person> lookup(String value) => _action(() async {
+    final id = value.trim();
+    if (!RegExp(r'^[1-9][0-9]*$').hasMatch(id) || int.tryParse(id) == null) {
+      throw const ChatError('请填写有效的数字用户 ID', 400);
+    }
+    if (id == me.id) throw const ChatError('请填写其他人的用户 ID', 400);
+    return repo.api.lookup(id);
   });
   Future<GroupInfo> findGroup(String id) => _action(() async {
     if (!RegExp(r'^[1-9][0-9]*$').hasMatch(id) || int.tryParse(id) == null) {
@@ -604,10 +654,7 @@ class ChatController extends ChangeNotifier {
         }
       }
       _forgetFormerMembers();
-      alerts.reconcile(
-        foreground: foreground,
-        visible: foreground ? active : null,
-      );
+      alerts.reconcile(foreground: foreground, visible: viewing);
       if (detailed || initial) {
         _snapshot(
           repo.rooms.values
@@ -634,7 +681,7 @@ class ChatController extends ChangeNotifier {
           }
         }
       }
-      if (reloadInbox) unawaited(refreshInbox());
+      if (reloadInbox) unawaited(refreshInbox(reviews: initial || recovering));
       unawaited(_scanMentions());
       error = null;
       final t = active;
@@ -702,10 +749,11 @@ class ChatController extends ChangeNotifier {
       previous.mentions.discardRead(previous.room.read);
     }
     _selected = id;
+    _covered = false;
     final t = active;
     _notify();
     if (t != null) {
-      alerts.dismiss(t.room);
+      if (foreground) alerts.dismiss(t.room);
       load(t);
       if (t.room.group) roster(t);
     }
@@ -781,6 +829,11 @@ class ChatController extends ChangeNotifier {
           notice = '「${group!.room.title}」有新的入群申请';
         } else if (group != null && groupsAwaitingReview.contains(id)) {
           unawaited(refreshReviewBadge(group));
+        } else if (group?.room.canManage != true &&
+            (data['state'] == 'approved' || data['state'] == 'rejected')) {
+          _inboxNotice(
+            '群 $id 的入群申请已${data['state'] == 'approved' ? '通过' : '被拒绝'}',
+          );
         }
         _notify();
       case 'session.revoked':
@@ -793,11 +846,11 @@ class ChatController extends ChangeNotifier {
       case 'invitation.changed':
         if (data['state'] != 'pending') {
           if (sentInvitations.remove(data['invitationId']) != null) {
-            notice = switch (data['state']) {
+            _inboxNotice(switch (data['state']) {
               'accepted' => '对方已同意私聊申请',
               'declined' => '对方已拒绝私聊申请',
               _ => '私聊申请已失效',
-            };
+            });
           }
           _inboxRevision++;
           inbox = inbox.where((i) => i.id != data['invitationId']).toList();
@@ -831,12 +884,7 @@ class ChatController extends ChangeNotifier {
             !t.room.readOnly &&
             t.room.membership == data['membershipId']) {
           if (m.seq > t.room.latest && t.latestVersion(m).changeSeq == 0) {
-            alerts.receive(
-              t,
-              m,
-              foreground: foreground,
-              viewing: foreground && active == t,
-            );
+            alerts.receive(t, m, foreground: foreground, viewing: viewing == t);
           }
           if (repo.accept(t, m)) {
             repo.outbox.save().catchError(_storageError);
@@ -864,25 +912,35 @@ class ChatController extends ChangeNotifier {
     _notify();
   }
 
+  bool _covered = false;
+  Timeline? get viewing => foreground && !_covered ? active : null;
+
+  void conversationVisible(Timeline t, bool visible) {
+    if (active != t) return;
+    _covered = !visible;
+    if (!visible) _read?.cancel();
+  }
+
   void markVisible(Timeline t, int seq, bool visible) {
+    if (active != t) return;
     _read?.cancel();
     if (!visible ||
         localOnly ||
         t.room.readOnly ||
         t.showingLocal ||
-        !foreground ||
+        viewing != t ||
         seq <= t.room.read ||
-        active != t ||
         closed) {
       return;
     }
     _read = Timer(const Duration(milliseconds: 350), () async {
-      if (active != t || !foreground || !canSend(t) || seq <= t.room.read) {
+      if (viewing != t || !canSend(t) || t.showingLocal || seq <= t.room.read) {
         return;
       }
       try {
         final receipt = await repo.api.markRead(t.room, seq);
         if (repo.live(t) && t.room.applyReceipt(receipt)) {
+          if (t.room.unread == 0) alerts.dismiss(t.room);
           repo.cache?.workspace.saveRoom(t.room);
           _notify();
         }
@@ -953,6 +1011,11 @@ class ChatController extends ChangeNotifier {
     await _enqueue(t, text);
   }
 
+  Future<void> sendSticker(Timeline t, Sticker sticker) async {
+    if (!canSend(t)) return;
+    await _enqueue(t, '', stickerId: sticker.id);
+  }
+
   String? forwardError(Timeline source, ForwardSource message) {
     if (!repo.owns(source) ||
         message.roomId != source.room.id ||
@@ -1016,6 +1079,7 @@ class ChatController extends ChangeNotifier {
     Timeline t,
     String text, {
     PendingForward? forward,
+    String? stickerId,
   }) async {
     final item = Outgoing(
       t.room.id,
@@ -1024,6 +1088,7 @@ class ChatController extends ChangeNotifier {
       text,
       DateTime.now(),
       forward: forward,
+      stickerId: stickerId,
     );
     repo.outbox.items[item.clientId] = item;
     t.pending.add(item);
@@ -1236,6 +1301,11 @@ class ChatController extends ChangeNotifier {
       }
       item.state = Delivery.failed;
       item.error = e is ChatError ? e.message : '无法保存待发消息';
+      if (item.stickerId != null &&
+          e is ChatError &&
+          (e.status == 404 || e.status == 410)) {
+        item.error = '表情或会话已失效，请重新打开收藏或会话';
+      }
       if (item.serverForward && e is ChatError) {
         item.error = switch (e.code) {
           'FILE_TOO_LARGE' => '附件超过服务器大小限制，无法转发',

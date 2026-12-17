@@ -118,15 +118,15 @@ class _WorkspaceState extends State<Workspace> {
         });
       }
       final alert = chat.alerts.banner;
-      if (chat.notice case final String text) {
-        chat.notice = null;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text(text)));
-          }
-        });
-      }
+      final notice = chat.notice;
+      final current = ModalRoute.isCurrentOf(context) == true;
+      final canShowBanner =
+          current &&
+          chat.foreground &&
+          MediaQuery.sizeOf(context).height -
+                  MediaQuery.viewInsetsOf(context).bottom -
+                  MediaQuery.paddingOf(context).vertical >=
+              300;
       final width =
           MediaQuery.sizeOf(context).width -
           MediaQuery.paddingOf(context).horizontal;
@@ -183,7 +183,14 @@ class _WorkspaceState extends State<Workspace> {
         body: SafeArea(
           child: Column(
             children: [
-              if (alert != null && chat.foreground)
+              if (canShowBanner && notice != null)
+                MessageBanner(
+                  key: ValueKey(notice),
+                  title: '',
+                  body: notice,
+                  onClose: () => chat.clearNotice(notice),
+                )
+              else if (canShowBanner && alert != null)
                 MessageBanner(
                   key: ObjectKey(alert),
                   title: alert.title,

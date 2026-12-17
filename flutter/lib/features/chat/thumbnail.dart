@@ -99,7 +99,12 @@ class _ThumbnailState extends State<Thumbnail> {
   @override
   void didUpdateWidget(Thumbnail oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.file.id != widget.file.id || autoplay != playing) _reset();
+    if (oldWidget.file.id != widget.file.id ||
+        oldWidget.file.isInvalid != widget.file.isInvalid ||
+        oldWidget.file.isSticker != widget.file.isSticker ||
+        autoplay != playing) {
+      _reset();
+    }
   }
 
   void _settings() {
@@ -130,7 +135,8 @@ class _ThumbnailState extends State<Thumbnail> {
     final chat = widget.chat, file = widget.file, t = widget.timeline;
     localAttempt = chat.localOnly;
     missing = false;
-    if (playing) {
+    if (file.isSticker && file.isInvalid) return;
+    if (playing || (file.isSticker && !file.isAnimated)) {
       try {
         final ImageProvider original;
         if (chat.repo.cache != null) {
@@ -214,10 +220,14 @@ class _ThumbnailState extends State<Thumbnail> {
       color: context.ui.muted,
     );
     final content = _content(context, icon);
-    final child = !widget.file.isAnimated || widget.messageId == null
+    final child =
+        !widget.compact ||
+            !widget.file.isAnimated ||
+            widget.file.isSticker ||
+            widget.messageId == null
         ? content
         : Stack(
-            fit: widget.compact ? StackFit.expand : StackFit.loose,
+            fit: StackFit.expand,
             children: [
               content,
               Positioned(
@@ -259,6 +269,35 @@ class _ThumbnailState extends State<Thumbnail> {
   }
 
   Widget _content(BuildContext context, Widget icon) {
+    if (widget.file.isSticker) {
+      if (widget.file.isInvalid) {
+        return Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Text('表情已失效', style: context.ui.caption),
+        );
+      }
+      final sticker = image == null
+          ? missing
+                ? icon
+                : const Center(
+                    child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+                  )
+          : Image(
+              image: image!,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => icon,
+            );
+      return widget.compact
+          ? sticker
+          : SizedBox.square(
+              dimension: 120,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: sticker,
+              ),
+            );
+    }
     if (widget.compact) {
       if (localVideo case final Uri uri) {
         return LocalVideoFrame(uri, fallback: icon);

@@ -1,9 +1,18 @@
+import 'package:flutter/gestures.dart' show kDefaultMouseScrollToScaleFactor;
 import 'package:material_ui/material_ui.dart';
 
 import 'motion.dart';
 
 class ZoomImage extends StatefulWidget {
-  const ZoomImage({super.key, required this.child, required this.onZoom});
+  const ZoomImage({
+    super.key,
+    required this.child,
+    required this.onZoom,
+    this.pageWithWheel = false,
+    this.onBackgroundTap,
+  });
+  final bool pageWithWheel;
+  final VoidCallback? onBackgroundTap;
   final Widget child;
   final ValueChanged<bool> onZoom;
   @override
@@ -70,16 +79,35 @@ class _ZoomImageState extends State<ZoomImage>
       pointers--;
       sync();
     },
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onDoubleTapDown: (d) => focal = d.localPosition,
-      onDoubleTap: doubleTap,
-      child: InteractiveViewer(
-        transformationController: matrix,
-        maxScale: 6,
-        onInteractionStart: (_) => animation.stop(),
-        panEnabled: zoomed,
-        child: SizedBox.expand(child: Center(child: widget.child)),
+    child: InteractiveViewer(
+      transformationController: matrix,
+      // Let the gallery handle wheel paging until the user zooms in.
+      scaleFactor: widget.pageWithWheel && !zoomed
+          ? double.infinity
+          : kDefaultMouseScrollToScaleFactor,
+      maxScale: 6,
+      onInteractionStart: (_) => animation.stop(),
+      panEnabled: zoomed,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (widget.onBackgroundTap != null)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onBackgroundTap,
+            ),
+          Center(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onDoubleTapDown: (d) {
+                final box = context.findRenderObject()! as RenderBox;
+                focal = box.globalToLocal(d.globalPosition);
+              },
+              onDoubleTap: doubleTap,
+              child: widget.child,
+            ),
+          ),
+        ],
       ),
     ),
   );

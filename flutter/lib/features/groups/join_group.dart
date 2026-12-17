@@ -6,6 +6,7 @@ import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../ui/controls.dart';
 import '../../ui/theme.dart';
+import '../../ui/menu_row.dart';
 import 'join_requests.dart';
 
 class JoinGroup extends StatefulWidget {
@@ -188,14 +189,16 @@ class JoinPolicySetting extends StatelessWidget {
   final bool open;
   final ValueChanged<bool>? onChanged;
   @override
-  Widget build(BuildContext context) => SwitchListTile(
-    contentPadding: EdgeInsets.zero,
-    value: open,
-    onChanged: onChanged,
-    title: const Text('允许直接加入', style: TextStyle(fontSize: 14)),
-    subtitle: Text(
-      open ? '知道群 ID 的用户可直接加入' : '入群申请需群主或管理员审批',
-      style: context.ui.caption,
+  Widget build(BuildContext context) => MergeSemantics(
+    child: MenuRow(
+      '允许直接加入',
+      enabled: onChanged != null,
+      onTap: onChanged == null ? null : () => onChanged!(!open),
+      trailing: Switch(value: open, onChanged: onChanged),
+      subtitle: Text(
+        open ? '知道群 ID 的用户可直接加入' : '入群申请需群主或管理员审批',
+        style: context.ui.caption,
+      ),
     ),
   );
 }

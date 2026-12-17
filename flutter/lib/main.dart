@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'application/session_controller.dart';
@@ -56,25 +57,41 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
   final messenger = GlobalKey<ScaffoldMessengerState>();
   late final loginUpdates = UpdateSchedule(session.store);
   final inbox = IncomingFiles();
+  static const connectivity = MethodChannel('tr_chat/connectivity');
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    DesktopWindow.focused.addListener(_visibility);
+    _visibility();
+    if (Platform.isAndroid) {
+      connectivity.setMethodCallHandler((call) async {
+        if (call.method == 'available') session.chat?.networkAvailable();
+      });
+    }
     inbox.connect();
     session.restore();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Focus can be temporarily lost to a permission prompt or system sheet.
-    if (state == AppLifecycleState.inactive) return;
-    session.chat?.visibility(state == AppLifecycleState.resumed);
+    _visibility();
+  }
+
+  void _visibility() {
+    final resumed =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    session.visibility(
+      resumed && (windows == null || DesktopWindow.focused.value),
+    );
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    DesktopWindow.focused.removeListener(_visibility);
+    if (Platform.isAndroid) connectivity.setMethodCallHandler(null);
     inbox.dispose();
     session.dispose();
     super.dispose();
@@ -103,7 +120,10 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
           },
           child: chat == null
               ? DesktopWindow.wrap(navigator, child)
-              : AccountTheme(chat, child: DesktopWindow.wrap(navigator, child)),
+              : AccountTheme(
+                  chat,
+                  child: DesktopWindow.wrap(navigator, child, chat),
+                ),
         ),
         debugShowCheckedModeBanner: false,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,

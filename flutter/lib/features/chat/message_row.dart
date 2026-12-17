@@ -112,7 +112,7 @@ class MessageRow extends StatelessWidget {
               ],
               Flexible(
                 child: FractionallySizedBox(
-                  widthFactor: mine ? 0.84 : 1,
+                  widthFactor: 1,
                   alignment: mine
                       ? Alignment.centerRight
                       : Alignment.centerLeft,
@@ -164,8 +164,9 @@ class MessageRow extends StatelessWidget {
                           child: switch ((thumbnail, file, pending?.file)) {
                             (final Widget preview, _, _) => Semantics(
                               button: true,
-                              label:
-                                  '${file!.video ? '播放视频' : '查看图片'} ${file!.name}',
+                              label: file!.isSticker && !file!.isInvalid
+                                  ? '查看表情'
+                                  : '${file!.video ? '播放视频' : '查看图片'} ${file!.name}',
                               child: GestureDetector(
                                 onTap: open,
                                 child: preview,
@@ -252,6 +253,13 @@ class MessageRow extends StatelessWidget {
                   ),
                 ),
               ),
+              if (mine && avatar != null) ...[
+                const SizedBox(width: 5),
+                SizedBox(
+                  width: 44,
+                  child: showName ? Center(child: avatar) : null,
+                ),
+              ],
             ],
           ),
         ],

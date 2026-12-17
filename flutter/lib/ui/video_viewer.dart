@@ -77,6 +77,27 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
           httpHeaders: widget.headers,
         );
 
+  static const _display = MethodChannel('tr_chat/display');
+  bool _awake = false;
+
+  void _syncDisplay() {
+    final value = player.value;
+    _keepAwake(
+      widget.fullscreen &&
+          !widget.covered &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          value.isPlaying &&
+          !value.isCompleted &&
+          !value.hasError,
+    );
+  }
+
+  void _keepAwake(bool enabled) {
+    if (_awake == enabled || !(Platform.isAndroid || Platform.isIOS)) return;
+    _awake = enabled;
+    unawaited(_display.invokeMethod<void>('keepScreenOn', enabled));
+  }
+
   Timer? timer;
   bool visible = false, locked = false, failed = false, verticalLeft = false;
   bool volumeOpen = false;
@@ -87,6 +108,7 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    player.addListener(_syncDisplay);
     load();
   }
 
@@ -107,6 +129,7 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncDisplay();
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
       player.pause();
@@ -116,6 +139,7 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(VideoViewer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncDisplay();
     if (widget.covered && !oldWidget.covered) {
       player.pause();
       timer?.cancel();
@@ -148,6 +172,8 @@ class _VideoViewerState extends State<VideoViewer> with WidgetsBindingObserver {
   void dispose() {
     timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    player.removeListener(_syncDisplay);
+    _keepAwake(false);
     if (widget.fullscreen) systemUi(false);
     player.dispose();
     super.dispose();

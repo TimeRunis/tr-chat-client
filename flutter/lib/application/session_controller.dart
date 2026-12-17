@@ -22,6 +22,12 @@ class SessionController extends ChangeNotifier {
     this.windows,
   }) : _factory = createApi;
   final WindowsSessions? windows;
+  bool _foreground = true;
+  void visibility(bool value) {
+    _foreground = value;
+    chat?.visibility(value);
+  }
+
   bool get _ownsSession => windows?.primary ?? true;
   final Future<Directory?> Function(String key) cacheDirectory;
   final DeviceStore store;
@@ -280,6 +286,7 @@ class SessionController extends ChangeNotifier {
       repo.cache?.workspace.saveProfile(user);
     }
     chat = controller;
+    controller.visibility(_foreground);
     controller.start();
   }
 

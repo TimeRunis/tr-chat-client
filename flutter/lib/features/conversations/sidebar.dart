@@ -7,8 +7,10 @@ import '../../data/local_files.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
 import '../../ui/controls.dart';
+import '../../ui/conversation_card.dart';
 import '../../ui/motion.dart';
 import '../../ui/theme.dart';
+import '../../ui/menu_row.dart';
 import '../../ui/floating_filters.dart';
 import 'performance_page.dart';
 import 'general_page.dart';
@@ -118,13 +120,13 @@ class Sidebar extends StatelessWidget {
                 if (collapse != null)
                   ToolButton(LucideIcons.panelLeft, '收起侧栏', collapse, size: 17),
                 Badge.count(
-                  count: chat.inbox.length,
-                  isLabelVisible: chat.inbox.isNotEmpty,
+                  count: chat.inboxCount,
+                  isLabelVisible: chat.inboxCount > 0,
                   offset: const Offset(-1, 2),
                   child: PanelAnchor(
                     builder: (source) => ToolButton(
                       LucideIcons.inbox,
-                      '邀请收件箱',
+                      '收件箱',
                       chat.localOnly ? null : () => showInbox(source, chat),
                     ),
                   ),
@@ -424,23 +426,10 @@ class AccountDrawer extends StatelessWidget {
             ]) ...[
               if (id == 'logout') const Divider(height: 20),
               PanelAnchor(
-                builder: (source) => ListTile(
-                  dense: true,
-                  minTileHeight: 48,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  textColor: id == 'logout' ? ui.danger : ui.ink,
-                  leading: Icon(
-                    icon,
-                    size: 18,
-                    color: id == 'logout'
-                        ? ui.danger
-                        : context.accent == ui.ink
-                        ? ui.muted
-                        : context.accent,
-                  ),
-                  title: Text(text, style: const TextStyle(fontSize: 14)),
+                builder: (source) => MenuRow(
+                  text,
+                  destructive: id == 'logout',
+                  leading: Icon(icon, size: 18),
                   onTap: () => select(id, source),
                 ),
               ),
@@ -469,7 +458,9 @@ class ConversationTile extends StatelessWidget {
 
   String _pending(Outgoing message) {
     final file = message.file;
-    if (file == null) return message.forward?.file.preview ?? message.text;
+    if (file == null) {
+      return message.forward?.file.preview ?? message.pendingText;
+    }
     return switch (file.category) {
       FileCategory.image => '[图片]',
       FileCategory.video => '[视频]',
@@ -479,7 +470,6 @@ class ConversationTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ui = context.ui;
     final room = timeline.room;
     final mention = timeline.mentions.after(room.read);
     final preview = room.readOnly
@@ -500,80 +490,14 @@ class ConversationTile extends StatelessWidget {
           onTap(box.localToGlobal(Offset.zero) & box.size);
         },
         borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 12, 12, 12),
-          child: Row(
-            children: [
-              ChatAvatar.conversation(chat, room, size: 40),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            room.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: selected ? context.accent : ui.ink,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Text(listLabel(room.activeAt), style: ui.caption),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            preview.replaceAll('\n', ' '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: ui.caption.copyWith(
-                              fontSize: 13,
-                              color: mention == null ? null : context.highlight,
-                              fontWeight: mention == null
-                                  ? null
-                                  : FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        if (room.unread > 0)
-                          Container(
-                            margin: const EdgeInsets.only(left: 8),
-                            alignment: Alignment.center,
-                            padding: const EdgeInsets.symmetric(horizontal: 5),
-                            constraints: const BoxConstraints(
-                              minWidth: 19,
-                              minHeight: 19,
-                            ),
-                            decoration: BoxDecoration(
-                              color: context.accent,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              room.unread > 99 ? '99+' : '${room.unread}',
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.onPrimary,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+        child: ConversationCard(
+          avatar: ChatAvatar.conversation(chat, room, size: 40),
+          title: room.title,
+          time: listLabel(room.activeAt),
+          preview: preview,
+          unread: room.unread,
+          mentioned: mention != null,
+          selected: selected,
         ),
       ),
     );

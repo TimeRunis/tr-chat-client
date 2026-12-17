@@ -9,7 +9,7 @@ constexpr wchar_t kSettings[] = L"Software\\TimeRunis\\TR Chat";
 constexpr wchar_t kPlacement[] = L"WindowPlacement";
 constexpr wchar_t kCloseAction[] = L"CloseAction";
 constexpr wchar_t kMinimizeToTray[] = L"MinimizeToTray";
-constexpr UINT kOpen = 1, kExit = 2;
+
 
 DWORD Preference(const wchar_t* name) {
   DWORD value = 0;
@@ -72,7 +72,7 @@ void DesktopShell::Attach(HWND window) {
   icon_.uID = 1;
   icon_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   icon_.uCallbackMessage = kTrayMessage;
-  icon_.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  original_ = icon_.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
   wcscpy_s(icon_.szTip, L"TR Chat");
 
   WINDOWPLACEMENT placement{};
@@ -132,26 +132,68 @@ void DesktopShell::TrayEvent(LPARAM event) {
   if (event == WM_LBUTTONUP || event == NIN_SELECT || event == NIN_KEYSELECT) {
     Activate();
   } else if (event == WM_RBUTTONUP || event == WM_CONTEXTMENU) {
-    const HMENU menu = CreatePopupMenu();
-    if (!menu) return;
-    AppendMenuW(menu, MF_STRING, kOpen, L"打开 TR Chat");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kExit, L"退出");
-    SetMenuDefaultItem(menu, kOpen, FALSE);
-    POINT cursor{};
-    GetCursorPos(&cursor);
-    SetForegroundWindow(icon_.hWnd);
-    const UINT action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                      cursor.x, cursor.y, 0, icon_.hWnd, nullptr);
-    DestroyMenu(menu);
-    PostMessageW(icon_.hWnd, WM_NULL, 0, 0);
-    if (action == kOpen) Activate();
-    if (action == kExit) RequestExit();
+    panel.Show();
   }
+}
+
+void DesktopShell::SetAvatar(const std::vector<uint8_t>& pixels) {
+  if (!panel.flashing || pixels.size() != 32 * 32 * 4) return;
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = 32;
+  info.bmiHeader.biHeight = -32;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (!bitmap) return;
+  auto* dst = static_cast<uint8_t*>(bits);
+  for (size_t i = 0; i < pixels.size(); i += 4) {
+    dst[i] = pixels[i + 2];
+    dst[i+1] = pixels[i+1];
+    dst[i+2] = pixels[i];
+    dst[i+3] = pixels[i+3];
+  }
+  BYTE mask[128]{};
+  ICONINFO source{TRUE, 0, 0, CreateBitmap(32, 32, 1, 1, mask), bitmap};
+  const auto next = CreateIconIndirect(&source);
+  DeleteObject(source.hbmMask);
+  DeleteObject(bitmap);
+  if (!next) return;
+  const auto old = avatar_;
+  avatar_ = next;
+  icon_.hIcon = original_;
+  Tick();
+  if (old) DestroyIcon(old);
+}
+
+void DesktopShell::Tick() {
+  if (!panel.flashing || !avatar_) return;
+  icon_.hIcon = icon_.hIcon == original_ ? avatar_ : original_;
+  Shell_NotifyIconW(NIM_MODIFY, &icon_);
+}
+
+void DesktopShell::Flash(bool enabled) {
+  if (enabled == panel.flashing) return;
+  panel.flashing = enabled;
+  if (enabled) {
+    SetTimer(icon_.hWnd, kFlash, 550, nullptr);
+  } else {
+    KillTimer(icon_.hWnd, kFlash);
+    icon_.hIcon = original_;
+    Shell_NotifyIconW(NIM_MODIFY, &icon_);
+    if (avatar_) DestroyIcon(avatar_);
+    avatar_ = nullptr;
+  }
+  FLASHWINFO fw{sizeof(FLASHWINFO), icon_.hWnd,
+      static_cast<DWORD>(enabled ? FLASHW_TRAY | FLASHW_TIMER : FLASHW_STOP), 0, 550};
+  FlashWindowEx(&fw);
 }
 
 void DesktopShell::Detach() {
   if (!icon_.hWnd) return;
+  panel.Close();
+  Flash(false);
   Shell_NotifyIconW(NIM_DELETE, &icon_);
   icon_.hWnd = nullptr;
 }

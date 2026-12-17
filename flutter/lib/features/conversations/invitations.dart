@@ -11,7 +11,7 @@ import '../chat/chat_avatar.dart';
 import '../groups/join_requests.dart';
 
 void showInbox(BuildContext context, ChatController chat) {
-  chat.refreshInbox();
+  chat.refreshInbox(reviews: true);
   showPanel(context: context, builder: (_) => InvitationInbox(chat));
 }
 
@@ -19,7 +19,7 @@ String applicationStatus(Invitation invitation, String me) =>
     invitation.state != 'pending'
     ? '申请已结束，请重新发起'
     : invitation.invitee == me
-    ? '对方已发来私聊申请，请在邀请收件箱确认'
+    ? '对方已发来私聊申请，请在收件箱确认'
     : '私聊申请已发送，等待对方确认';
 
 class InvitationInbox extends StatefulWidget {
@@ -80,21 +80,31 @@ class _InvitationInboxState extends State<InvitationInbox> {
           ],
         ),
         const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            if (busy == i.id) const Busy(),
-            TextButton(
-              onPressed: busy == null ? () => decide(i, false) : null,
-              child: const Text('拒绝'),
-            ),
-            FilledButton(
-              onPressed: busy == null ? () => decide(i, true) : null,
-              style: FilledButton.styleFrom(minimumSize: const Size(80, 40)),
-              child: const Text('同意'),
-            ),
-          ],
-        ),
+        if (i.state != 'pending')
+          Align(
+            alignment: Alignment.centerRight,
+            child: Text(switch (i.state) {
+              'accepted' => '已同意',
+              'declined' => '已拒绝',
+              _ => '已失效',
+            }, style: context.ui.caption),
+          )
+        else
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (busy == i.id) const Busy(),
+              TextButton(
+                onPressed: busy == null ? () => decide(i, false) : null,
+                child: const Text('拒绝'),
+              ),
+              FilledButton(
+                onPressed: busy == null ? () => decide(i, true) : null,
+                style: FilledButton.styleFrom(minimumSize: const Size(80, 40)),
+                child: const Text('同意'),
+              ),
+            ],
+          ),
       ],
     ),
   );
@@ -102,7 +112,7 @@ class _InvitationInboxState extends State<InvitationInbox> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: chat,
     builder: (context, _) => PanelDialog(
-      '邀请收件箱',
+      '收件箱',
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -114,17 +124,49 @@ class _InvitationInboxState extends State<InvitationInbox> {
               child: const Text('我的入群申请'),
             ),
           ),
+          for (final group in chat.managedGroups)
+            PanelAnchor(
+              builder: (source) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Badge(
+                  isLabelVisible: chat.groupsAwaitingReview.contains(
+                    group.room.id,
+                  ),
+                  child: const Icon(LucideIcons.userRoundPlus, size: 20),
+                ),
+                title: Text(
+                  group.room.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  chat.groupsAwaitingReview.contains(group.room.id)
+                      ? '入群审批 · 有待处理申请'
+                      : '入群审批',
+                ),
+                trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                onTap: () => showJoinRequests(source, chat, group),
+              ),
+            ),
+          for (final text in chat.inboxNotices)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(text, style: context.ui.caption),
+            ),
           if (error != null) ErrorLine(error!),
           if (chat.inboxError != null)
             ErrorLine(chat.inboxError!, retry: chat.refreshInbox),
-          if (chat.inbox.isEmpty && chat.inboxError == null)
+          if (chat.inbox.isEmpty &&
+              chat.inboxError == null &&
+              chat.inboxNotices.isEmpty &&
+              chat.managedGroups.isEmpty)
             if (chat.loadingInbox)
               const Busy()
             else
               const EmptyView(
-                '暂无待处理邀请',
+                '暂无待处理事项',
                 icon: LucideIcons.inbox,
-                hint: '私聊申请和入群邀请会显示在这里',
+                hint: '私聊申请、入群邀请和审批会显示在这里',
               ),
           if (chat.inbox.isNotEmpty)
             ConstrainedBox(

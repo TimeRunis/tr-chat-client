@@ -7,6 +7,19 @@ class MessageScroll {
   final controller = ScrollController(keepScrollOffset: false);
   final rows = GlobalKey();
 
+  Iterable<int> intersecting(Rect area) sync* {
+    final list = rows.currentContext?.findRenderObject();
+    if (list is! RenderSliverList || !list.attached) return;
+    for (
+      var child = list.firstChild;
+      child != null;
+      child = list.childAfter(child)
+    ) {
+      final bounds = child.localToGlobal(Offset.zero) & child.size;
+      if (bounds.overlaps(area)) yield list.indexOf(child);
+    }
+  }
+
   Future<bool> reveal(
     int Function() target, {
     required Duration duration,
