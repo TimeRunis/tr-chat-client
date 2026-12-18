@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tr_chat/application/chat_controller.dart';
 import 'package:tr_chat/data/attachment_cache.dart';
 import 'package:tr_chat/data/chat_api.dart';
 import 'package:tr_chat/data/chat_repository.dart';
@@ -101,6 +102,93 @@ void main() {
         next.messages.map((m) => m.toJson()),
         t.messages.map((m) => m.toJson()),
       );
+    },
+  );
+
+  test(
+    'locating a distant seq reads one window and pages in either direction',
+    () async {
+      final t = repo.put(room(100000, last: true));
+      t.merge([
+        for (var i = 99971; i <= 100000; i++) message(i),
+      ], moreBefore: true);
+      final chat = ChatController(repo, () {});
+      addTearDown(chat.dispose);
+      expect(await chat.locate(t, 'id-90', 90, current: () => true), isTrue);
+      expect(api.requests, [(106, null, 31)]);
+      expect(t.displayedOldest, 75);
+      expect(t.windowEnd, 105);
+      expect(t.synced, 100000);
+      expect(t.oldest, 99971);
+      repo.accept(t, message(100001));
+      expect(t.synced, 100001);
+      expect(t.messages.last.seq, 105);
+      await chat.load(t, newer: true);
+      await chat.load(t, older: true);
+      expect(api.requests, [(106, null, 31), (null, 105, 30), (75, null, 30)]);
+      expect(t.messages.map((m) => m.seq), [for (int i = 45; i <= 135; i++) i]);
+      t.showLatest();
+      expect(t.messages.first.seq, 99971);
+      expect(t.messages.last.seq, 100001);
+      api.requests.clear();
+      api.offline = true;
+      expect(await chat.locate(t, 'id-90', 90, current: () => true), isTrue);
+      expect(t.messages.length, 31);
+      expect(api.requests, isEmpty);
+    },
+  );
+
+  test('an isolated cached target is usable immediately and joins the live tail without duplicates', () async {
+    final t = repo.put(room(100));
+    t.merge([for (int i = 71; i <= 100; i++) message(i)], moreBefore: true);
+    cache.messages.put(t.room, [message(40), message(60)]);
+    final chat = ChatController(repo, () {});
+    addTearDown(chat.dispose);
+    expect(await chat.locate(t, 'id-40', 40, current: () => true), isTrue);
+    expect(t.messages.single.seq, 40);
+    expect(api.requests, isEmpty);
+    await chat.load(t, newer: true);
+    expect(api.requests, [(null, 40, 19), (null, 60, 10)]);
+    expect(t.hasNewer, isFalse);
+    expect(t.messages.map((m) => m.seq), [for (int i = 40; i <= 100; i++) i]);
+    expect(t.synced, 100);
+    expect(t.hasOlder, isTrue);
+  });
+
+  test(
+    'stale, hidden and recalled targets never replace the displayed history',
+    () async {
+      final t = repo.put(room(300, floor: 40));
+      await repo.history(t);
+      final chat = ChatController(repo, () {});
+      addTearDown(chat.dispose);
+      api.requests.clear();
+      expect(await chat.locate(t, 'id-39', 39, current: () => true), isFalse);
+      expect(await chat.locate(t, 'wrong', 299, current: () => true), isFalse);
+      expect(api.requests, isEmpty);
+      api.waiting = Completer<void>();
+      var current = true;
+      final pending = chat.locate(t, 'id-80', 80, current: () => current);
+      current = false;
+      api.waiting!.complete();
+      expect(await pending, isFalse);
+      expect(t.hasNewer, isFalse);
+      t.applyVersion(
+        Message(
+          'id-80',
+          '1',
+          '2',
+          'client-80',
+          '',
+          DateTime.now(),
+          80,
+          changeSeq: 1,
+          recalledBy: '2',
+        ),
+      );
+      expect(await chat.locate(t, 'id-80', 80, current: () => true), isFalse);
+      expect(t.hasNewer, isFalse);
+      expect(t.messages.first.seq, 271);
     },
   );
 

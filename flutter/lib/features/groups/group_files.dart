@@ -5,23 +5,30 @@ import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
+import '../../ui/bubble_menu.dart';
 import '../../ui/controls.dart';
 import '../../ui/file_card.dart';
+import '../../ui/file_list_row.dart';
 import '../../ui/fast_scroll_view.dart';
 import '../../ui/media_tile.dart';
+import '../../ui/message_scroll.dart';
 import '../../ui/theme.dart';
 import '../chat/forward_message.dart';
 import '../chat/image_gallery.dart';
 import '../chat/thumbnail.dart';
 import '../conversations/time_label.dart';
 
+enum _FileAction { forward, locate }
+
 class GroupFiles extends StatefulWidget {
   const GroupFiles(
     this.chat,
     this.timeline, {
     super.key,
+    required this.locate,
     this.initialCategory = FileCategory.all,
   });
+  final LocateMessage locate;
   final FileCategory initialCategory;
   final ChatController chat;
   final Timeline timeline;
@@ -176,6 +183,7 @@ class _GroupFilesState extends State<GroupFiles> {
       item.messageId,
       item.file,
       files: list.items,
+      locate: widget.locate,
       nextFiles: nextFiles,
       showGrid: (gallery) {
         if (!mounted) return;
@@ -186,57 +194,68 @@ class _GroupFilesState extends State<GroupFiles> {
     );
   }
 
-  Widget forwardable(GroupFile item, Widget child) {
-    void forward() => showForwardMessage(context, chat, timeline, item);
+  Future<void> menu(GroupFile item, Offset position) async {
+    final action = await showBubbleMenu<_FileAction>(
+      context,
+      position,
+      (choose) => [
+        (
+          label: '转发',
+          icon: LucideIcons.forward,
+          danger: false,
+          onTap: () => choose(_FileAction.forward),
+        ),
+        (
+          label: '定位到消息',
+          icon: LucideIcons.locateFixed,
+          danger: false,
+          onTap: () => choose(_FileAction.locate),
+        ),
+      ],
+    );
+    if (!mounted || action == null || !chat.repo.owns(timeline)) return;
+    if (timeline.isRecalled(item.messageId)) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('消息已撤回')));
+      return;
+    }
+    switch (action) {
+      case _FileAction.forward:
+        await showForwardMessage(
+          context,
+          chat,
+          timeline,
+          timeline.latestFile(item),
+        );
+      case _FileAction.locate:
+        widget.locate(context, item.messageId, item.seq);
+    }
+  }
+
+  Widget withActions(GroupFile item, Widget child) {
     return GestureDetector(
       key: ValueKey(item.messageId),
-      onLongPress: forward,
-      onSecondaryTap: forward,
+      onLongPressStart: (event) => menu(item, event.globalPosition),
+      onSecondaryTapUp: (event) => menu(item, event.globalPosition),
       child: child,
     );
   }
 
   Widget row(GroupFile item) {
     final file = item.file;
-    return ListTile(
+    return FileListRow(
+      name: file.name,
+      video: file.video,
       onTap: () => open(item),
-      leading: Container(
-        width: 52,
-        height: 52,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: context.ui.soft,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: file.image || file.video
-            ? Stack(
-                fit: StackFit.expand,
-                children: [
-                  Thumbnail(
-                    chat,
-                    timeline,
-                    file,
-                    compact: true,
-                    messageId: item.messageId,
-                  ),
-                  if (file.video)
-                    const ColoredBox(
-                      color: Colors.black38,
-                      child: Icon(
-                        Icons.play_arrow_rounded,
-                        color: Colors.white,
-                      ),
-                    ),
-                ],
-              )
-            : const Icon(LucideIcons.file),
-      ),
-      title: Text(
-        file.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-      ),
+      preview: file.image || file.video
+          ? Thumbnail(
+              chat,
+              timeline,
+              file,
+              compact: true,
+              messageId: item.messageId,
+            )
+          : null,
       subtitle: Text(
         [
           if (file.isInvalid) '附件已失效',
@@ -285,7 +304,7 @@ class _GroupFilesState extends State<GroupFiles> {
                         builder: (_, i) {
                           final item = list.items[i];
                           final file = item.file;
-                          return forwardable(
+                          return withActions(
                             item,
                             MediaTile(
                               preview: Thumbnail(
@@ -306,7 +325,7 @@ class _GroupFilesState extends State<GroupFiles> {
                       SliverList.builder(
                         itemCount: list.items.length,
                         itemBuilder: (_, i) =>
-                            forwardable(list.items[i], row(list.items[i])),
+                            withActions(list.items[i], row(list.items[i])),
                       ),
                     if (list.busy)
                       const SliverToBoxAdapter(
@@ -327,7 +346,14 @@ class _GroupFilesState extends State<GroupFiles> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(local ? '已缓存文件' : '群文件', style: context.ui.title),
+      title: Text(
+        chat.localOnly || timeline.room.readOnly
+            ? '已缓存文件'
+            : timeline.room.group
+            ? '群文件'
+            : '私聊文件',
+        style: context.ui.title,
+      ),
       backgroundColor: context.ui.canvas,
       actions: [
         if (chat.repo.owns(timeline) && media)
@@ -339,7 +365,7 @@ class _GroupFilesState extends State<GroupFiles> {
         if (chat.repo.owns(timeline))
           ToolButton(
             LucideIcons.refreshCw,
-            '刷新群文件',
+            timeline.room.group ? '刷新群文件' : '刷新私聊文件',
             current.busy ? null : () => load(refresh: true),
           ),
       ],

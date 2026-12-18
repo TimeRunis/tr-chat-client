@@ -136,11 +136,13 @@ class _ThumbnailState extends State<Thumbnail> {
     localAttempt = chat.localOnly;
     missing = false;
     if (file.isSticker && file.isInvalid) return;
-    if (playing || (file.isSticker && !file.isAnimated)) {
+    if (playing) {
       try {
         final ImageProvider original;
         if (chat.repo.cache != null) {
-          original = FileImage(await chat.original(t, file, (_) {}));
+          original = FileImage(
+            await chat.original(t, file, (_) {}, background: true),
+          );
         } else {
           final source = chat.repo.api.playback(file).uri;
           if (!source.isScheme('file')) throw const FormatException();
@@ -167,9 +169,7 @@ class _ThumbnailState extends State<Thumbnail> {
       if (request.isCancelled || !mounted || !chat.repo.owns(t)) return;
       if (chat.repo.cache != null) {
         try {
-          final source = file.previewOnly
-              ? await chat.repo.cache!.lookup(t.room, file)
-              : await chat.original(t, file, (_) {});
+          final source = await chat.repo.cache!.lookup(t.room, file);
           if (request.isCancelled || !mounted) return;
           if (source == null) {
             setState(() => missing = true);

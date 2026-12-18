@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -9,6 +8,7 @@ import 'package:dio/dio.dart' show CancelToken;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../domain/downloads.dart';
 import '../domain/models.dart';
 import 'chat_api.dart';
 import 'file_api.dart';
@@ -27,9 +27,14 @@ CacheKind _kind(String? mediaType) {
 }
 
 class _Transfer {
-  final token = CancelToken();
+  _Transfer(this.item);
+  final DownloadItem item;
+  CancelToken token = CancelToken();
+  bool running = false, paused = false, cancelled = false;
   final result = Completer<File>();
   final listeners = <void Function(double)>{};
+  late final Future<void> Function() run;
+  File? source;
   void progress(double value) {
     for (final listener in listeners) {
       listener(value);
@@ -43,6 +48,7 @@ class AttachmentCache {
   AttachmentCache(this.root, FileApi files) : _files = files, localOnly = false;
   AttachmentCache.forCleanup(this.root) : _files = null, localOnly = true;
   final Directory root;
+  late final downloads = Downloads(onAction: _manage);
   final FileApi? _files;
   late final messages = MessageCache(root);
   late final workspace = WorkspaceCache(root);
@@ -99,7 +105,11 @@ class AttachmentCache {
 
   final _clearing = <CacheKind>{};
   final _jobs = <_Key, _Transfer>{};
-  final _waiting = Queue<_Key>();
+  // Insertion-ordered sets keep promotion and removal cheap on long syncs.
+  final _waiting = <_Key>{};
+  final _interactive = <_Key>{};
+  final _suppressed = <_Key>{};
+  static const _cancelled = ChatError('传输已取消', 499);
   final _removed = <String>{};
   bool _closed = false;
   int _running = 0;
@@ -176,6 +186,7 @@ class AttachmentCache {
     Conversation room,
     Attachment file, {
     void Function(double)? progress,
+    bool background = false,
   }) async {
     // A cached original should never wait behind a network download.
     final cached = await lookup(room, file);
@@ -183,7 +194,7 @@ class AttachmentCache {
     if (file.isInvalid) throw invalid;
     if (room.readOnly) throw unavailable;
     if (localOnly) throw uncached;
-    return _get(room, file, progress: progress);
+    return _get(room, file, progress: progress, background: background);
   }
 
   Future<void> warm(
@@ -222,7 +233,6 @@ class AttachmentCache {
     ]);
   }
 
-  final _starts = <_Key, Future<void> Function()>{};
   Future<File> _get(
     Conversation room,
     Attachment file, {
@@ -234,34 +244,72 @@ class AttachmentCache {
   }) async {
     final key = _key(room, file, thumb);
     _check(key);
+    if (!thumb) {
+      if (background && source == null && _suppressed.contains(key)) {
+        throw _cancelled;
+      }
+      _suppressed.remove(key);
+      final prior = _jobs[key];
+      if (prior != null && prior.cancelled) {
+        // Let the old writer finish closing its file before a manual retry.
+        await prior.result.future.then<void>((_) {}, onError: (Object _) {});
+        _check(key);
+      }
+    }
     final job = _jobs.putIfAbsent(key, () {
-      final next = _Transfer();
-      Future<void> run() async {
+      final next = _Transfer(DownloadItem(file, room));
+      next.run = () async {
+        next.running = true;
         try {
           final target = await lookup(room, file, thumb: thumb);
-          final value =
-              target ?? await _write(room, file, key, next, source, preview);
+          final value = target ?? await _write(room, file, key, next, preview);
           _check(key);
           next.result.complete(value);
         } catch (e, s) {
-          next.result.completeError(e, s);
+          if (next.cancelled) {
+            next.result.completeError(_cancelled);
+          } else if (next.token.isCancelled) {
+            // Pause closes the stream, not the shared future. A rapid resume
+            // must wait until the previous writer has flushed the partial.
+            next.token = CancelToken();
+            if (!next.paused) _scheduleResume(key);
+          } else {
+            next.result.completeError(e, s);
+          }
         } finally {
-          _jobs.remove(key);
+          next.running = false;
+          if (next.result.isCompleted) {
+            downloads.remove(next.item);
+            _jobs.remove(key);
+          }
         }
-      }
+      };
 
       if (thumb) {
         // FileApi already limits network thumbnail traffic to two requests.
-        unawaited(run());
+        unawaited(next.run());
       } else {
-        _starts[key] = run;
-        _waiting.addLast(key);
+        _waiting.add(key);
+        if (source == null) unawaited(_checkWaiting(key, next, room));
       }
       return next;
     });
     if (progress != null) job.listeners.add(progress);
     if (!thumb) {
-      if (!background && _waiting.remove(key)) _waiting.addFirst(key);
+      // An upload can be acknowledged after a summary queued its file.
+      // Reuse that job, but copy the staged original without a network slot.
+      if (source != null) {
+        job.source = source;
+        downloads.remove(job.item);
+        _interactive.remove(key);
+        job.paused = false;
+        _waiting.remove(key);
+        if (!job.running) unawaited(job.run());
+      } else if (!background && job.paused) {
+        downloads.manage(DownloadAction.resume, job.item);
+      } else if (!background && _waiting.contains(key)) {
+        _interactive.add(key);
+      }
       _pump();
     }
     try {
@@ -271,12 +319,87 @@ class AttachmentCache {
     }
   }
 
+  // The management page may reuse a local preview, but must never trigger a
+  // new download just by showing an item that the user paused or cancelled.
+  Future<File?> downloadPreview(DownloadItem item) async {
+    final key = _key(item.room, item.file, true);
+    final pending = _jobs[key];
+    return pending == null
+        ? lookup(item.room, item.file, thumb: true)
+        : pending.result.future;
+  }
+
+  void _manage(DownloadItem item, DownloadAction action) {
+    final key = _key(item.room, item.file, false);
+    final job = _jobs[key];
+    if (job == null || job.item != item || job.cancelled || _closed) return;
+    switch (action) {
+      case DownloadAction.pause:
+        job.paused = true;
+        _waiting.remove(key);
+        _interactive.remove(key);
+        if (job.running) job.token.cancel();
+      case DownloadAction.resume:
+        job.paused = false;
+        if (!job.running) _scheduleResume(key);
+      case DownloadAction.cancel:
+        _suppressed.add(key);
+        _stopJob(key, job);
+    }
+    _pump();
+  }
+
+  void _scheduleResume(_Key key) {
+    _waiting.add(key);
+    _interactive.add(key);
+  }
+
+  void _stopJob(_Key key, _Transfer job) {
+    job.cancelled = true;
+    _interactive.remove(key);
+    _waiting.remove(key);
+    downloads.remove(job.item);
+    if (job.running) {
+      job.token.cancel();
+    } else {
+      _jobs.remove(key);
+      job.result.completeError(_cancelled);
+    }
+  }
+
+  // A queued prefetch may already exist on disk, especially after a restart.
+  // Keep cache hits out of the network list even behind a long-running file.
+  Future<void> _checkWaiting(_Key key, _Transfer job, Conversation room) async {
+    await Future<void>.value();
+    if (!_waiting.contains(key)) return;
+    try {
+      final cached = await lookup(room, job.item.file);
+      if (_jobs[key] != job || !_waiting.contains(key)) return;
+      if (cached == null) {
+        downloads.enqueue(job.item);
+      } else {
+        _interactive.remove(key);
+        _waiting.remove(key);
+        _jobs.remove(key);
+        job.result.complete(cached);
+        _pump();
+      }
+    } on Exception {
+      // The transfer will retry its disk check when it reaches the front.
+    }
+  }
+
   void _pump() {
-    // Leave server capacity for two thumbnails and an interactive stream.
-    if (_running != 0 || _waiting.isEmpty) return;
-    final run = _starts.remove(_waiting.removeFirst())!;
+    // Prefetch stays serial. A preview can start alongside a slow transfer,
+    // without allowing a second prefetch to take the interactive slot.
+    if (_waiting.isEmpty || _running >= 2) return;
+    if (_running != 0 && _interactive.isEmpty) return;
+    final key = _interactive.isEmpty ? _waiting.first : _interactive.first;
+    _interactive.remove(key);
+    _waiting.remove(key);
+    final job = _jobs[key]!;
     _running++;
-    run().whenComplete(() {
+    job.run().whenComplete(() {
       _running--;
       _pump();
     });
@@ -287,9 +410,9 @@ class AttachmentCache {
     Attachment file,
     _Key key,
     _Transfer job,
-    File? source,
     Uint8List? preview,
   ) async {
+    final source = job.source;
     final target = _target(key, file);
     final partial = File('${target.path}.part');
     if (localOnly && source == null && preview == null) throw uncached;
@@ -303,9 +426,9 @@ class AttachmentCache {
         } on ChatError catch (e) {
           if (e.status != 404 && !e.transient) rethrow;
           _check(key);
-          final local =
-              await lookup(room, file) ??
-              await _get(room, file, background: true);
+          // A missing preview must never start or wait for an original.
+          final local = await lookup(room, file);
+          if (local == null) rethrow;
           _check(key);
           bytes = await localThumbnail(local, video: file.video);
         }
@@ -313,14 +436,25 @@ class AttachmentCache {
         _check(key);
         await partial.writeAsBytes(bytes, flush: true);
       } else {
-        if (source != null && (await source.stat()).size == file.size) {
+        if (source != null) {
+          if ((await source.stat()).size != file.size) throw uncached;
           await source.copy(partial.path);
         } else {
+          if (job.token.isCancelled) throw _cancelled;
+          downloads.start(job.item);
+          void progress(double value) {
+            if (job.token.isCancelled) return;
+            downloads.progress(job.item, value);
+            job.progress(value);
+          }
+
           for (var attempt = 0; ; attempt++) {
             _check(key);
+            if (job.token.isCancelled) throw _cancelled;
             if (localOnly) throw uncached;
             try {
-              await _files!.download(file, partial, job.token, job.progress);
+              await _files!.download(file, partial, job.token, progress);
+              if (job.token.isCancelled) throw _cancelled;
               break;
             } on ChatError catch (e) {
               if (attempt >= 2 || (e.status != 503 && e.status != 429)) rethrow;
@@ -508,27 +642,22 @@ class AttachmentCache {
     bool matches(_Key key) =>
         (scope == null || key.scope == scope) &&
         (kinds == null || kinds.contains(key.kind));
-    for (final key in _waiting.toList()) {
-      if (!matches(key)) continue;
-      _waiting.remove(key);
-      _starts.remove(key);
-      _jobs.remove(key)?.result.completeError(const ChatError('传输已取消', 499));
-    }
     final jobs = [
       for (final e in _jobs.entries)
-        if (matches(e.key)) e.value,
+        if (matches(e.key)) e,
     ];
     for (final job in jobs) {
-      job.token.cancel();
+      _stopJob(job.key, job.value);
     }
     await Future.wait(
       jobs.map(
-        (j) => j.result.future.then<void>((_) {}, onError: (Object _) {}),
+        (j) => j.value.result.future.then<void>((_) {}, onError: (Object _) {}),
       ),
     );
   }
 
   Future<void> close() {
+    if (!_closed) downloads.dispose();
     _closed = true;
     workspace.close();
     messages.close();

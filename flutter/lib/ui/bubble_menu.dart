@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'motion.dart';
 import 'theme.dart';
 
 typedef BubbleOption = ({
@@ -9,6 +10,29 @@ typedef BubbleOption = ({
   VoidCallback onTap,
   bool danger,
 });
+
+Future<T?> showBubbleMenu<T>(
+  BuildContext context,
+  Offset position,
+  List<BubbleOption> Function(ValueChanged<T> choose) options,
+) {
+  final overlay =
+      Overlay.of(context, rootOverlay: true).context.findRenderObject()!
+          as RenderBox;
+  final anchor = overlay.globalToLocal(position);
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: '关闭消息菜单',
+    barrierColor: Colors.transparent,
+    transitionDuration: context.feedbackTime,
+    pageBuilder: (ctx, _, _) => BubbleMenu(
+      options((choice) => Navigator.pop(ctx, choice)),
+      above: anchor,
+      below: anchor,
+    ),
+  );
+}
 
 class BubbleMenu extends StatelessWidget {
   const BubbleMenu(

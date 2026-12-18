@@ -561,9 +561,6 @@ class ChatController extends ChangeNotifier {
         .map(t.latestFile)
         .toList();
     repo.cache?.workspace.indexFiles(t.room, items);
-    for (final item in items) {
-      unawaited(repo.cache?.warm(t.room, item.file));
-    }
     return (items: items, next: page.next);
   }, cached: true);
   Future<void> setAdmin(Timeline t, Person p) => _edit(
@@ -600,6 +597,7 @@ class ChatController extends ChangeNotifier {
       inbox = inbox.where((i) => i.roomId != id).toList();
     }
     repo.forget(id, membership).catchError(_storageError);
+    alerts.syncBadge();
     _forgetFormerMembers();
     _notify();
   }
@@ -608,6 +606,7 @@ class ChatController extends ChangeNotifier {
     if (!repo.live(t) || t.room.group) return;
     alerts.dismiss(t.room);
     repo.makeReadOnly(t).catchError(_storageError);
+    alerts.syncBadge();
     if (active == t) repo.localHistory(t);
     _forgetFormerMembers();
     _notify();
@@ -674,12 +673,6 @@ class ChatController extends ChangeNotifier {
         repo.cache?.localOnly = false;
         offline = false;
         if (_connectedInBackground) live.start();
-        for (final timeline in repo.rooms.values) {
-          final last = timeline.room.last;
-          if (last?.file != null && last!.seq >= timeline.room.visibleFrom) {
-            unawaited(repo.cache?.warm(timeline.room, last.file!));
-          }
-        }
       }
       if (reloadInbox) unawaited(refreshInbox(reviews: initial || recovering));
       unawaited(_scanMentions());
@@ -747,6 +740,7 @@ class ChatController extends ChangeNotifier {
     final previous = active;
     if (id != _selected && previous != null) {
       previous.mentions.discardRead(previous.room.read);
+      previous.showLatest();
     }
     _selected = id;
     _covered = false;
@@ -775,8 +769,41 @@ class ChatController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> load(Timeline t, {bool older = false}) async {
-    if (localOnly || t.room.readOnly) {
+  Future<bool> locate(
+    Timeline t,
+    String id,
+    int seq, {
+    required bool Function() current,
+  }) async {
+    if (!current() || seq < t.room.localFrom || t.isRecalled(id)) return false;
+    bool matches(Message? m) => m != null && m.id == id && !m.recalled;
+    if (t.displayedAt(seq) case final m?) return matches(m);
+    if (t.inLatest(seq)) {
+      if (!matches(t.knownAt(seq))) return false;
+      t.showLatest();
+    } else {
+      final page = await _action(
+        () => repo.around(t, seq, local: localOnly || t.room.readOnly),
+        cached: true,
+      );
+      if (!current() || !repo.owns(t) || seq < t.room.localFrom) return false;
+      final target = page.where((m) => m.seq == seq).firstOrNull;
+      if (target == null || !matches(t.applyVersion(target))) return false;
+      t.showHistory(page, focus: seq);
+    }
+    t.error = null;
+    _notify();
+    return true;
+  }
+
+  Future<void> load(
+    Timeline t, {
+    bool older = false,
+    bool newer = false,
+  }) async {
+    if (newer && !t.hasNewer) return;
+    final extend = t.hasNewer && (older || newer);
+    if (!extend && (localOnly || t.room.readOnly)) {
       repo.localHistory(t, older: older);
       _notify();
       return;
@@ -785,14 +812,27 @@ class ChatController extends ChangeNotifier {
       if (!older) _again = true;
       return;
     }
-    t.loading = !older;
-    t.busyOlder = older;
+    t.loading = !older && !newer;
+    t.busyOlder = older || newer;
     t.retryOlder = older;
+    t.retryNewer = newer;
     t.error = null;
     _notify();
     try {
-      await repo.history(t, older: older && !t.showingLocal, onCached: _notify);
-      if (canSend(t)) t.resumeLive();
+      if (extend) {
+        await repo.extendHistory(
+          t,
+          newer: newer,
+          local: localOnly || t.room.readOnly,
+        );
+      } else {
+        await repo.history(
+          t,
+          older: older && !t.showingLocal,
+          onCached: _notify,
+        );
+        if (canSend(t)) t.resumeLive();
+      }
     } catch (e) {
       if (!repo.live(t)) return;
       _handle(e);
@@ -897,6 +937,7 @@ class ChatController extends ChangeNotifier {
         if (t != null && !t.room.readOnly && t.room.applyReceipt(data)) {
           if (t != active) t.mentions.discardRead(t.room.read);
           if (t.room.unread == 0) alerts.dismiss(t.room);
+          alerts.syncBadge();
           repo.cache?.workspace.saveRoom(t.room);
           _notify();
         }
@@ -925,6 +966,7 @@ class ChatController extends ChangeNotifier {
     if (active != t) return;
     _read?.cancel();
     if (!visible ||
+        t.hasNewer ||
         localOnly ||
         t.room.readOnly ||
         t.showingLocal ||
@@ -934,13 +976,18 @@ class ChatController extends ChangeNotifier {
       return;
     }
     _read = Timer(const Duration(milliseconds: 350), () async {
-      if (viewing != t || !canSend(t) || t.showingLocal || seq <= t.room.read) {
+      if (viewing != t ||
+          !canSend(t) ||
+          t.showingLocal ||
+          t.hasNewer ||
+          seq <= t.room.read) {
         return;
       }
       try {
         final receipt = await repo.api.markRead(t.room, seq);
         if (repo.live(t) && t.room.applyReceipt(receipt)) {
           if (t.room.unread == 0) alerts.dismiss(t.room);
+          alerts.syncBadge();
           repo.cache?.workspace.saveRoom(t.room);
           _notify();
         }
@@ -1139,10 +1186,16 @@ class ChatController extends ChangeNotifier {
   Future<File> original(
     Timeline t,
     Attachment file,
-    ValueChanged<double> progress,
-  ) => _action(() async {
+    ValueChanged<double> progress, {
+    bool background = false,
+  }) => _action(() async {
     if (!repo.owns(t)) throw const ChatError('会话已失效', 403);
-    final target = await repo.cache!.original(t.room, file, progress: progress);
+    final target = await repo.cache!.original(
+      t.room,
+      file,
+      progress: progress,
+      background: background,
+    );
     if (!repo.owns(t)) throw const ChatError('会话已失效', 403);
     return target;
   }, cached: true);

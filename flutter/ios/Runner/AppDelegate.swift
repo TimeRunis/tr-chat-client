@@ -23,6 +23,7 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    Self.connectBadge(engineBridge.applicationRegistrar.messenger())
     IncomingFiles.shared.connect(engineBridge.applicationRegistrar.messenger())
     let display = FlutterMethodChannel(name: "tr_chat/display",
                                        binaryMessenger: engineBridge.applicationRegistrar.messenger())
@@ -78,6 +79,30 @@ import UserNotifications
     }
   }
 
+  private static func connectBadge(_ messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "tr_chat/badge", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "set", let count = call.arguments as? Int, count >= 0 else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      if #available(iOS 16.0, *) {
+        UNUserNotificationCenter.current().setBadgeCount(count) { error in
+          DispatchQueue.main.async {
+            if let error = error {
+              result(FlutterError(code: "badge", message: error.localizedDescription, details: nil))
+            } else {
+              result(nil)
+            }
+          }
+        }
+      } else {
+        UIApplication.shared.applicationIconBadgeNumber = count
+        result(nil)
+      }
+    }
+  }
+
   private static func readDocument(_ call: FlutterMethodCall) throws -> Any? {
     let args = call.arguments as? [String]
     guard let token = (call.arguments as? String) ?? args?.first,
@@ -129,6 +154,7 @@ import UserNotifications
       return
     }
     GeneratedPluginRegistrant.register(with: engine)
+    Self.connectBadge(engine.binaryMessenger)
     let channel = FlutterMethodChannel(name: "tr_chat/refresh", binaryMessenger: engine.binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, result in
       guard call.method == "finish" else {

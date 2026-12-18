@@ -1,74 +1,116 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
-/// A reversed chat list contains variable-height text, pictures and videos.
-/// Seek using the laid-out rows, then align the actual row once it exists.
-class MessageScroll {
-  final controller = ScrollController(keepScrollOffset: false);
-  final rows = GlobalKey();
+typedef LocateMessage = void Function(BuildContext source, String id, int seq);
+
+/// Children are numbered oldest to newest. The target is the first child of
+/// the upward-growing sliver. The other sliver grows downwards independently,
+/// so inserting a newer page never shifts the message being read.
+class MessageList extends StatefulWidget {
+  const MessageList({
+    required super.key,
+    required this.controller,
+    required this.count,
+    required this.anchorIndex,
+    required this.itemBuilder,
+    required this.older,
+    required this.newer,
+  });
+
+  final ScrollController controller;
+  final int count;
+  final int? anchorIndex;
+  final IndexedWidgetBuilder itemBuilder;
+  final Widget? older, newer;
+
+  @override
+  State<MessageList> createState() => MessageListState();
+}
+
+class MessageListState extends State<MessageList> {
+  final _before = GlobalKey();
+  final _after = GlobalKey();
+  final _target = GlobalKey();
+  double _height = 0;
+  int get _split => widget.anchorIndex ?? widget.count - 1;
 
   Iterable<int> intersecting(Rect area) sync* {
-    final list = rows.currentContext?.findRenderObject();
-    if (list is! RenderSliverList || !list.attached) return;
-    for (
-      var child = list.firstChild;
-      child != null;
-      child = list.childAfter(child)
-    ) {
-      final bounds = child.localToGlobal(Offset.zero) & child.size;
-      if (bounds.overlaps(area)) yield list.indexOf(child);
+    for (final key in [_before, _after]) {
+      final list = key.currentContext?.findRenderObject();
+      if (list is! RenderSliverList || !list.attached) continue;
+      for (
+        var child = list.firstChild;
+        child != null;
+        child = list.childAfter(child)
+      ) {
+        final bounds = child.localToGlobal(Offset.zero) & child.size;
+        if (!bounds.overlaps(area)) continue;
+        final i = list.indexOf(child);
+        yield key == _before ? _split - i : _split + i + 1;
+      }
     }
   }
 
-  Future<bool> reveal(
-    int Function() target, {
-    required Duration duration,
-  }) async {
-    double low = 0;
-    double? high;
-    for (var pass = 0; pass < 24; pass++) {
-      await WidgetsBinding.instance.endOfFrame;
-      if (!controller.hasClients) return false;
-      final list = rows.currentContext?.findRenderObject();
-      if (list is! RenderSliverList || list.firstChild == null) return false;
-      final position = controller.position;
-      final index = target();
-      if (index < 0) return false;
-      final first = list.firstChild!;
-      final last = list.lastChild!;
-      final start = list.indexOf(first);
-      final end = list.indexOf(last);
-      if (index >= start && index <= end) {
-        var child = first;
-        while (list.indexOf(child) < index) {
-          child = list.childAfter(child)!;
-        }
-        await position.ensureVisible(
-          child,
-          alignment: .5,
-          curve: Curves.easeOutCubic,
-          duration: duration,
+  void _measure() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.controller.hasClients) return;
+      final box = _target.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) return;
+      final p = widget.controller.position;
+      // Follow late image layout until the user starts scrolling.
+      if (p.pixels.abs() > .5 || p.isScrollingNotifier.value) return;
+      if (_height != box.size.height) setState(() => _height = box.size.height);
+    });
+  }
+
+  Widget _buildOlder(BuildContext context, int i) {
+    final row = widget.itemBuilder(context, _split - i);
+    if (widget.anchorIndex == null || i != 0) return row;
+    _measure();
+    return NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        _measure();
+        return false;
+      },
+      child: SizeChangedLayoutNotifier(key: _target, child: row),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final anchored = widget.anchorIndex != null;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        // The centre of a reversed viewport is the target's bottom edge.
+        final anchor = !anchored || bounds.maxHeight <= 0
+            ? 0.0
+            : (.5 - _height / (2 * bounds.maxHeight)).clamp(0.0, .5);
+        return CustomScrollView(
+          controller: widget.controller,
+          reverse: true,
+          center: anchored ? _before : null,
+          anchor: anchor,
+          physics: anchored ? const AlwaysScrollableScrollPhysics() : null,
+          slivers: [
+            const SliverToBoxAdapter(child: SizedBox(height: 20)),
+            if (widget.newer case final more?) SliverToBoxAdapter(child: more),
+            if (anchored)
+              SliverList.builder(
+                key: _after,
+                itemCount: widget.count - _split - 1,
+                itemBuilder: (context, i) =>
+                    widget.itemBuilder(context, _split + i + 1),
+              ),
+            SliverList.builder(
+              key: _before,
+              itemCount: _split + 1,
+              itemBuilder: _buildOlder,
+            ),
+            if (widget.older case final more?) SliverToBoxAdapter(child: more),
+            const SliverToBoxAdapter(child: SizedBox(height: 10)),
+          ],
         );
-        return controller.hasClients && target() == index && child.attached;
-      }
-      final from = list.childScrollOffset(first)!;
-      final to = list.childScrollOffset(last)! + last.size.height;
-      final mean = (to - from) / (end - start + 1);
-      if (index > end) {
-        low = position.pixels;
-      } else {
-        high = position.pixels;
-      }
-      final max = position.maxScrollExtent;
-      var offset =
-          from + (index - start + .5) * mean - position.viewportDimension / 2;
-      if (high != null && (offset <= low || offset >= high)) {
-        offset = (low + high) / 2;
-      }
-      final next = offset.clamp(0.0, max);
-      if ((next - position.pixels).abs() < .1) return false;
-      controller.jumpTo(next);
-    }
-    return false;
+      },
+    );
   }
 }

@@ -53,7 +53,7 @@ class FileDropOverlay extends StatelessWidget {
                 Icon(LucideIcons.fileUp, size: 36, color: ui.ink),
               const SizedBox(height: 14),
               Text(
-                preparing ? '正在准备文件…' : '松开发送给「$recipient」',
+                preparing ? '正在准备文件…' : '松开预览发给「$recipient」的附件',
                 style: ui.title,
                 textAlign: TextAlign.center,
                 maxLines: 2,
@@ -62,7 +62,7 @@ class FileDropOverlay extends StatelessWidget {
               if (!preparing) ...[
                 const SizedBox(height: 6),
                 Text(
-                  original ? '图片将按原图发送' : '按住 Shift 松开可发送原图',
+                  original ? '已预选原图上传' : '按住 Shift 松开可预选原图上传',
                   style: ui.caption,
                 ),
               ],

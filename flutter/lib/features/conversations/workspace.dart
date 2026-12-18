@@ -10,6 +10,7 @@ import '../../ui/controls.dart';
 import '../../ui/theme.dart';
 import '../../ui/conversation_transition.dart';
 import '../chat/chat_view.dart';
+import 'downloads_page.dart';
 import 'new_conversation.dart';
 import 'sidebar.dart';
 
@@ -100,10 +101,27 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   void _toggle() => setState(() => collapsed = !collapsed);
+  bool _showingDownloads = false;
+
+  Future<void> _openDownloads([BuildContext? source]) async {
+    if (!mounted || chat.closed || _showingDownloads) return;
+    final cache = chat.repo.cache;
+    if (cache == null) return;
+    _showingDownloads = true;
+    try {
+      await showDownloads(context, cache, source);
+    } finally {
+      _showingDownloads = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: chat,
     builder: (context, child) {
+      if (chat.alerts.takeDownloadsOpen()) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _openDownloads());
+      }
       final openId = chat.alerts.takeOpen();
       if (openId != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -145,7 +163,9 @@ class _WorkspaceState extends State<Workspace> {
       final sidebar = Sidebar(
         chat,
         create: _create,
-        openAccount: () => AccountDrawer.show(context, chat, _logout),
+        openAccount: () =>
+            AccountDrawer.show(context, chat, _logout, _openDownloads),
+        openDownloads: _openDownloads,
         collapse: wide ? _toggle : null,
         onOpen: (t, rect) {
           if (!MediaQuery.disableAnimationsOf(context) && chat.active != t) {
@@ -164,12 +184,28 @@ class _WorkspaceState extends State<Workspace> {
         filter: filter,
         onFilter: (v) => setState(() => filter = v),
       );
+      // One owner for the IME space. The composer can then animate in either
+      // direction when the keyboard and the emoji tray have different heights.
+      final composerInsets =
+          active != null &&
+          !active.room.readOnly &&
+          !chat.localOnly &&
+          switch (Theme.of(context).platform) {
+            TargetPlatform.android || TargetPlatform.iOS => true,
+            _ => false,
+          };
+      final keyboardInset = composerInsets
+          ? (MediaQuery.viewInsetsOf(context).bottom -
+                    MediaQuery.viewPaddingOf(context).bottom)
+                .clamp(0.0, double.infinity)
+          : 0.0;
       final conversation = active == null
           ? null
           : ChatView(
               chat,
               active,
               key: ObjectKey(active),
+              keyboardInset: keyboardInset,
               leading: leading,
               workspaceVisible:
                   (!wide || flight == null) &&
@@ -177,10 +213,12 @@ class _WorkspaceState extends State<Workspace> {
               onBack: wide ? null : () => chat.select(null),
             );
       return Scaffold(
+        resizeToAvoidBottomInset: !composerInsets,
         backgroundColor: !wide && active == null
             ? context.ui.panel
             : context.ui.canvas,
         body: SafeArea(
+          maintainBottomViewPadding: composerInsets,
           child: Column(
             children: [
               if (canShowBanner && notice != null)
@@ -264,7 +302,10 @@ class _WorkspaceState extends State<Workspace> {
                             SlidingSidebar(
                               open: showList,
                               width: sidebarWidth,
-                              child: sidebar,
+                              child: Padding(
+                                padding: EdgeInsets.only(bottom: keyboardInset),
+                                child: sidebar,
+                              ),
                             ),
                             Expanded(
                               key: detail,

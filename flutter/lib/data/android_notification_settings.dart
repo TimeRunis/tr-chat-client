@@ -25,6 +25,9 @@ class AndroidNotificationSettings {
   final AndroidNotificationChannel channel;
   static const _system = MethodChannel('tr_chat/notification_settings');
 
+  static Future<void> updateBadge(Map<int, int> unread) =>
+      _system.invokeMethod<void>('badge', unread);
+
   Future<Map<String, bool?>> status() async =>
       await _system.invokeMapMethod<String, bool?>('status', channel.id) ?? {};
 

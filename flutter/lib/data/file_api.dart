@@ -368,6 +368,7 @@ class FileApi {
       var offset = await target.exists() ? await target.length() : 0;
       if (offset == size && offset > 0) return;
       if (offset > size) offset = 0;
+      if (offset > 0) progress(offset / size);
       var result = await _read(path, token, offset: offset);
       if (result.statusCode == 416) {
         await result.data!.stream.drain<void>();
@@ -380,6 +381,7 @@ class FileApi {
           throw const ChatError('续传文件范围不匹配', 409);
         }
       } else {
+        if (offset > 0) progress(0);
         offset = 0;
       }
       final sink = target.openWrite(

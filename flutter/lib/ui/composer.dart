@@ -14,7 +14,7 @@ class Composer extends StatefulWidget {
     this.attach,
     required this.onEmoji,
     required this.emojiOpen,
-    this.pasteImages,
+    this.pasteFiles,
     this.expanded = false,
     required this.onChanged,
     required this.submit,
@@ -25,7 +25,7 @@ class Composer extends StatefulWidget {
   final VoidCallback? attach;
   final VoidCallback onEmoji;
   final bool emojiOpen;
-  final Future<bool> Function()? pasteImages;
+  final Future<bool> Function()? pasteFiles;
   final bool expanded;
   final ValueChanged<String> onChanged;
   final bool Function(String) submit;
@@ -38,7 +38,7 @@ class _ComposerState extends State<Composer> {
   TextEditingController get _text => widget.controller;
   FocusNode get _focus => widget.focus;
   Future<void> _paste(VoidCallback pasteText) async {
-    final handled = await widget.pasteImages!();
+    final handled = await widget.pasteFiles!();
     if (!handled && mounted && _focus.hasFocus) pasteText();
   }
 
@@ -77,6 +77,12 @@ class _ComposerState extends State<Composer> {
   Widget build(BuildContext context) {
     final ui = context.ui;
     final windows = Theme.of(context).platform == TargetPlatform.windows;
+    final mobile = switch (Theme.of(context).platform) {
+      TargetPlatform.android || TargetPlatform.iOS => true,
+      _ => false,
+    };
+    // Switching trays must not also resize a multiline draft.
+    final maxLines = mobile && MediaQuery.sizeOf(context).height < 600 ? 3 : 6;
     return ListenableBuilder(
       listenable: _focus,
       builder: (context, child) => AnimatedContainer(
@@ -98,7 +104,14 @@ class _ComposerState extends State<Composer> {
             ),
           ],
         ),
-        child: child,
+        child: mobile && context.feedbackTime != Duration.zero
+            ? AnimatedSize(
+                duration: context.feedbackTime,
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.bottomCenter,
+                child: child,
+              )
+            : child,
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(17, 7, 7, 7),
@@ -109,7 +122,7 @@ class _ComposerState extends State<Composer> {
               child: Focus(
                 onKeyEvent: (node, event) {
                   // A held paste shortcut must not send the same batch again.
-                  if (widget.pasteImages != null &&
+                  if (widget.pasteFiles != null &&
                       event is KeyRepeatEvent &&
                       ((event.logicalKey == LogicalKeyboardKey.keyV &&
                               HardwareKeyboard.instance.isControlPressed) ||
@@ -128,11 +141,11 @@ class _ComposerState extends State<Composer> {
                 },
                 child: Actions(
                   actions: {
-                    if (widget.pasteImages != null)
+                    if (widget.pasteFiles != null)
                       PasteTextIntent: _PasteAction(_paste),
                   },
                   child: TextField(
-                    contextMenuBuilder: widget.pasteImages == null
+                    contextMenuBuilder: widget.pasteFiles == null
                         ? const TextField().contextMenuBuilder
                         : _pasteMenu,
                     controller: _text,
@@ -140,7 +153,7 @@ class _ComposerState extends State<Composer> {
                     keyboardType: TextInputType.multiline,
                     textInputAction: TextInputAction.newline,
                     minLines: 1,
-                    maxLines: widget.emojiOpen ? 3 : 6,
+                    maxLines: maxLines,
                     onChanged: widget.onChanged,
                     decoration:
                         InputDecoration.collapsed(
@@ -171,47 +184,49 @@ class _ComposerState extends State<Composer> {
                 ),
               ),
             ),
-            ValueListenableBuilder(
-              valueListenable: _text,
-              builder: (context, value, _) =>
-                  value.text.trim().isEmpty && widget.attach != null
-                  ? IconButton(
-                      tooltip: windows
-                          ? '选择文件'
-                          : widget.expanded
-                          ? '收起附件'
-                          : '发送附件',
-                      onPressed: widget.attach,
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size.square(44),
-                      ),
-                      icon: AnimatedRotation(
-                        turns: widget.expanded ? .125 : 0,
-                        duration: context.feedbackTime,
-                        curve: Curves.easeOutCubic,
-                        child: Icon(
-                          windows
-                              ? LucideIcons.paperclip
-                              : LucideIcons.circlePlus,
-                          color: context.accent,
-                          size: windows ? 22 : 25,
+            TextFieldTapRegion(
+              child: ValueListenableBuilder(
+                valueListenable: _text,
+                builder: (context, value, _) =>
+                    value.text.trim().isEmpty && widget.attach != null
+                    ? IconButton(
+                        tooltip: windows
+                            ? '选择文件'
+                            : widget.expanded
+                            ? '收起附件'
+                            : '发送附件',
+                        onPressed: widget.attach,
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size.square(44),
                         ),
-                      ),
-                    )
-                  : IconButton.filled(
-                      tooltip: '发送',
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size.square(44),
-                        backgroundColor: context.chatColor(ChatColor.accent),
-                        foregroundColor: readableOn(
-                          context.chatColor(ChatColor.accent),
+                        icon: AnimatedRotation(
+                          turns: widget.expanded ? .125 : 0,
+                          duration: context.feedbackTime,
+                          curve: Curves.easeOutCubic,
+                          child: Icon(
+                            windows
+                                ? LucideIcons.paperclip
+                                : LucideIcons.circlePlus,
+                            color: context.accent,
+                            size: windows ? 22 : 25,
+                          ),
                         ),
-                        disabledBackgroundColor: ui.soft,
-                        disabledForegroundColor: ui.muted,
+                      )
+                    : IconButton.filled(
+                        tooltip: '发送',
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size.square(44),
+                          backgroundColor: context.chatColor(ChatColor.accent),
+                          foregroundColor: readableOn(
+                            context.chatColor(ChatColor.accent),
+                          ),
+                          disabledBackgroundColor: ui.soft,
+                          disabledForegroundColor: ui.muted,
+                        ),
+                        onPressed: value.text.trim().isEmpty ? null : _send,
+                        icon: const Icon(LucideIcons.arrowUp, size: 20),
                       ),
-                      onPressed: value.text.trim().isEmpty ? null : _send,
-                      icon: const Icon(LucideIcons.arrowUp, size: 20),
-                    ),
+              ),
             ),
           ],
         ),

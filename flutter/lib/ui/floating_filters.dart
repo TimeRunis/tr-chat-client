@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 import 'motion.dart';
+import 'tab_refraction.dart';
 
 class FilterTab {
   const FilterTab(this.label, this.icon, {this.badge = 0});
@@ -43,6 +44,7 @@ class _FloatingFiltersState extends State<FloatingFilters>
   );
   late final _lift = AnimationController(vsync: this);
   int _motionId = 0;
+  int? _hovered;
   bool _dragging = false;
   Duration _duration = Duration.zero;
   bool get _reduceMotion => _duration == Duration.zero;
@@ -175,35 +177,67 @@ class _FloatingFiltersState extends State<FloatingFilters>
                                 ? Curves.easeIn.transform(_lift.value)
                                 : Curves.easeOut.transform(_lift.value))
                           : 0.0;
-                      final stretch = (x - x.round()).abs() * width * .26;
+                      final stretch = (x - x.round()).abs() * width * .94;
+                      final lens = Rect.fromCenter(
+                        center: Offset(
+                          (x + .5) * width,
+                          constraints.maxHeight / 2,
+                        ),
+                        width: width + (width * .24 + stretch) * lift,
+                        height: constraints.maxHeight + 20 * lift,
+                      );
                       return Stack(
                         clipBehavior: Clip.none,
                         fit: StackFit.expand,
                         children: [
-                          Positioned(
-                            left: x * width - 6 * lift - stretch / 2,
-                            width: width + 12 * lift + stretch,
-                            top: -8 * lift,
-                            bottom: -8 * lift,
+                          // Keep mouse hover out of the frozen tab texture.
+                          if (_hovered case final i?
+                              when lift == 0 && i != x.round())
+                            Positioned(
+                              left: i * width,
+                              width: width,
+                              top: 0,
+                              bottom: 0,
+                              child: DecoratedBox(
+                                decoration: ShapeDecoration(
+                                  shape: const StadiumBorder(),
+                                  color: Theme.of(context).hoverColor,
+                                ),
+                              ),
+                            ),
+                          Positioned.fromRect(
+                            rect: lens,
                             child: _SelectionLens(lift),
                           ),
-                          Row(
-                            children: [
-                              for (final (i, tab) in widget.tabs.indexed)
-                                Expanded(
-                                  child: Semantics(
-                                    button: true,
-                                    selected: i == x.round(),
-                                    child: Material(
-                                      color: Colors.transparent,
-                                      child: InkWell(
-                                        customBorder: const StadiumBorder(),
-                                        highlightColor: Colors.transparent,
-                                        onTap: () => _snap(i),
-                                        child: Transform.scale(
-                                          scale: i == x.round()
-                                              ? 1 + .08 * lift
-                                              : 1,
+                          TabRefraction(
+                            enabled: widget.glass && !_reduceMotion,
+                            lift: lift,
+                            lens: lens,
+                            selected: x.round(),
+                            child: Row(
+                              children: [
+                                for (final (i, tab) in widget.tabs.indexed)
+                                  Expanded(
+                                    child: Semantics(
+                                      button: true,
+                                      selected: i == x.round(),
+                                      child: Material(
+                                        color: Colors.transparent,
+                                        child: InkWell(
+                                          customBorder: const StadiumBorder(),
+                                          hoverColor: Colors.transparent,
+                                          onHover: (active) {
+                                            if (active || _hovered == i) {
+                                              setState(
+                                                () => _hovered = active
+                                                    ? i
+                                                    : null,
+                                              );
+                                            }
+                                          },
+                                          highlightColor: Colors.transparent,
+                                          splashFactory: NoSplash.splashFactory,
+                                          onTap: () => _snap(i),
                                           child: _TabContent(
                                             tab,
                                             i == x.round() ? accent : ui.ink,
@@ -212,8 +246,8 @@ class _FloatingFiltersState extends State<FloatingFilters>
                                       ),
                                     ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ],
                       );
@@ -296,9 +330,9 @@ class _BarSurface extends StatelessWidget {
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  fill.withValues(alpha: .84),
-                  fill.withValues(alpha: .48),
-                  fill.withValues(alpha: .7),
+                  fill.withValues(alpha: ui.dark ? .85 : .98),
+                  fill.withValues(alpha: ui.dark ? .68 : .88),
+                  fill.withValues(alpha: ui.dark ? .8 : .96),
                 ],
               )
             : null,
@@ -309,15 +343,10 @@ class _BarSurface extends StatelessWidget {
         borderRadius: radius,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: ui.dark ? .32 : .12),
-            blurRadius: 26,
-            spreadRadius: -4,
+            color: Colors.black.withValues(alpha: ui.dark ? .32 : .10),
+            blurRadius: 28,
+            spreadRadius: -3,
             offset: const Offset(0, 5),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: .065),
-            blurRadius: 5,
-            spreadRadius: -1,
           ),
         ],
       ),
@@ -342,41 +371,88 @@ class _SelectionLens extends StatelessWidget {
   Widget build(BuildContext context) {
     final ui = context.ui;
     final rest = ui.ink.withValues(alpha: ui.dark ? .15 : .075);
+    final tint = ui.dark ? ui.selected : ui.canvas;
+    final body = Color.lerp(rest, tint.withValues(alpha: .94), lift)!;
+    final highlight = Colors.white.withValues(alpha: ui.dark ? .34 : .9);
+    final shade = Color.alphaBlend(
+      Colors.black.withValues(alpha: (ui.dark ? .23 : .11) * lift),
+      body,
+    );
     return DecoratedBox(
       key: lift == 0 ? null : const ValueKey('liquid-lens'),
       decoration: ShapeDecoration(
-        shape: StadiumBorder(
-          side: BorderSide(
-            color: Colors.white.withValues(alpha: (ui.dark ? .5 : 1) * lift),
-          ),
-        ),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.lerp(
-              rest,
-              Colors.white.withValues(alpha: ui.dark ? .32 : .94),
-              lift,
-            )!,
-            Color.lerp(rest, ui.canvas.withValues(alpha: .38), lift)!,
-            Color.lerp(
-              rest,
-              Colors.white.withValues(alpha: ui.dark ? .22 : .86),
-              lift,
-            )!,
-          ],
-        ),
+        shape: const StadiumBorder(),
         shadows: lift == 0
             ? null
             : [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: .15 * lift),
-                  blurRadius: 14,
-                  offset: const Offset(0, 3),
+                  color: Colors.black.withValues(alpha: .13 * lift),
+                  blurRadius: 24,
+                  spreadRadius: -2,
+                  offset: const Offset(0, 4),
                 ),
               ],
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.lerp(rest, highlight, lift)!,
+            shade,
+            body,
+            body,
+            Color.lerp(body, shade, .8)!,
+            Color.lerp(rest, highlight, lift)!,
+          ],
+          stops: const [0, .06, .31, .78, .94, 1],
+        ),
       ),
+      child: lift == 0 ? null : CustomPaint(painter: _GlassRim(lift, ui.dark)),
     );
   }
+}
+
+class _GlassRim extends CustomPainter {
+  const _GlassRim(this.lift, this.dark);
+  final double lift;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = (Offset.zero & size).deflate(.8);
+    final outline = RRect.fromRectAndRadius(
+      bounds,
+      Radius.circular(size.height / 2),
+    );
+    final edge = SweepGradient(
+      colors:
+          [
+                Colors.white,
+                const Color(0xffa4e6f0),
+                Colors.white,
+                const Color(0xffcdbeff),
+                Colors.white,
+                Colors.white70,
+                Colors.white24,
+                const Color(0xfffbf1b8),
+                Colors.white,
+              ]
+              .map(
+                (color) => color.withValues(
+                  alpha: color.a * lift * (dark ? .55 : .95),
+                ),
+              )
+              .toList(),
+      stops: const [0, .08, .16, .35, .41, .55, .77, .85, 1],
+    );
+    canvas.drawRRect(
+      outline,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..shader = edge.createShader(bounds),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GlassRim old) => old.lift != lift || old.dark != dark;
 }

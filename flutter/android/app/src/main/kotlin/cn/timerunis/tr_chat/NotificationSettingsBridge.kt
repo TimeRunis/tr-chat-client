@@ -21,10 +21,41 @@ class NotificationSettingsBridge(private val activity: Activity, messenger: Bina
     init {
         MethodChannel(messenger, "tr_chat/notification_settings").setMethodCallHandler { call, result ->
             when (call.method) {
+                "badge" -> {
+                    updateBadge(call.arguments as Map<*, *>)
+                    result.success(null)
+                }
                 "status" -> result.success(status(call.arguments as String))
                 "open" -> result.success(open(call.argument<String>("page"), call.argument<String>("id")))
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    // Launchers aggregate Notification.number across active messages. Updating
+    // existing notifications avoids replaying banners or reviving swiped ones.
+    private fun updateBadge(unread: Map<*, *>) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val active = notifications.activeNotifications.filter {
+            it.id >= 2 && it.notification.category == Notification.CATEGORY_MESSAGE
+        }
+        val counts = active.associate { it.id to ((unread[it.id] as? Number)?.toInt() ?: 0) }
+        // Include rooms without their own current notification exactly once.
+        var extra = unread.values.sumOf { (it as Number).toInt() } - counts.values.sum()
+        for (item in active) {
+            val count = counts.getValue(item.id)
+            if (count <= 0) {
+                notifications.cancel(item.tag, item.id)
+                continue
+            }
+            val number = count + extra.coerceAtLeast(0)
+            extra = 0
+            if (item.notification.number == number) continue
+            val updated = Notification.Builder.recoverBuilder(activity, item.notification)
+                .setNumber(number)
+                .setOnlyAlertOnce(true)
+                .build()
+            notifications.notify(item.tag, item.id, updated)
         }
     }
 

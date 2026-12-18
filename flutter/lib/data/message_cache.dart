@@ -56,6 +56,7 @@ class MessageCache extends CacheDatabase {
   List<Message> page(
     Conversation room, {
     int? before,
+    int? after,
     int limit = 31,
     bool onlyFiles = false,
   }) => access(<Message>[], (db) {
@@ -64,10 +65,11 @@ class MessageCache extends CacheDatabase {
       '''
           SELECT seq,payload FROM messages WHERE room=? AND membership=? AND seq>=?
           ${before == null ? '' : 'AND seq<?'}
+          ${after == null ? '' : 'AND seq>?'}
           ${onlyFiles ? "AND json_valid(payload) AND json_extract(payload,'\$.file') IS NOT NULL" : ""}
-          ORDER BY seq DESC LIMIT ?
+          ORDER BY seq ${after == null ? 'DESC' : 'ASC'} LIMIT ?
         ''',
-      [room.id, room.membership, room.localFrom, ?before, limit],
+      [room.id, room.membership, room.localFrom, ?before, ?after, limit],
     )) {
       try {
         final m = Message.fromJson(jsonDecode(row['payload']));
@@ -91,7 +93,7 @@ class MessageCache extends CacheDatabase {
           final m = Message.fromJson(jsonDecode(row['payload']));
           if (m.roomId == room.id &&
               m.seq == row['seq'] &&
-              m.seq >= room.visibleFrom) {
+              m.seq >= room.localFrom) {
             result[m.seq] = m;
           }
         } on Object {

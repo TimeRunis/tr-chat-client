@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -9,19 +11,135 @@ import '../../domain/timeline.dart';
 import '../../data/local_files.dart';
 import '../../ui/controls.dart';
 import '../../ui/fast_scroll_view.dart';
+import '../../ui/menu_row.dart';
 import '../../ui/theme.dart';
 
+class OriginalUploadRow extends StatelessWidget {
+  const OriginalUploadRow(this.original, this.onChanged, {super.key});
+
+  final bool original;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: MergeSemantics(
+      child: MenuRow(
+        '原图上传',
+        subtitle: Text(
+          original ? '保留原始格式和画质' : '默认将图片压缩为 WebP',
+          style: context.ui.caption,
+        ),
+        trailing: Switch(value: original, onChanged: onChanged),
+        onTap: () => onChanged(!original),
+      ),
+    ),
+  );
+}
+
 class AttachmentConfirmation extends StatefulWidget {
-  const AttachmentConfirmation(this.recipient, this.paths, {super.key});
+  const AttachmentConfirmation(
+    this.recipient,
+    this.paths, {
+    super.key,
+    this.initialOriginal = false,
+  });
   final String recipient;
   final List<String> paths;
+  final bool initialOriginal;
 
   @override
   State<AttachmentConfirmation> createState() => _AttachmentConfirmationState();
 }
 
 class _AttachmentConfirmationState extends State<AttachmentConfirmation> {
-  bool original = false;
+  late bool original = widget.initialOriginal;
+  late final photos = widget.paths.every(LocalFiles.isImage);
+
+  Widget thumbnail(String path, {bool large = false}) {
+    final icon = Icon(
+      LocalFiles.isImage(path)
+          ? LucideIcons.image
+          : LocalFiles.isVideo(path)
+          ? LucideIcons.video
+          : LucideIcons.file,
+      color: context.ui.muted,
+    );
+    return Tooltip(
+      message: p.basename(path),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: ColoredBox(
+          color: context.ui.soft,
+          child: LocalFiles.isImage(path)
+              ? Image.file(
+                  File(path),
+                  cacheWidth: large ? 800 : 280,
+                  fit: large ? BoxFit.contain : BoxFit.cover,
+                  errorBuilder: (_, _, _) => icon,
+                )
+              : icon,
+        ),
+      ),
+    );
+  }
+
+  Widget attachments() {
+    final paths = widget.paths;
+    if (photos && paths.length == 1) {
+      return SizedBox(height: 230, child: thumbnail(paths.single, large: true));
+    }
+    if (photos) {
+      final columns = paths.length == 2 ? 2 : 3;
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final rows = (paths.length / columns).ceil().clamp(1, 2);
+          final side =
+              (constraints.maxWidth - 15 - (columns - 1) * 6) / columns;
+          return SizedBox(
+            height: rows * side + (rows - 1) * 6,
+            child: FastScrollView(
+              slivers: [
+                SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    mainAxisSpacing: 6,
+                    crossAxisSpacing: 6,
+                  ),
+                  itemCount: paths.length,
+                  itemBuilder: (_, i) => thumbnail(paths[i]),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    }
+    return SizedBox(
+      height: paths.length.clamp(1, 4) * 64.0,
+      child: FastScrollView(
+        slivers: [
+          SliverFixedExtentList.builder(
+            itemExtent: 64,
+            itemCount: paths.length,
+            itemBuilder: (_, i) => Row(
+              children: [
+                SizedBox.square(dimension: 52, child: thumbnail(paths[i])),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    p.basename(paths[i]),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => PanelDialog(
@@ -31,53 +149,25 @@ class _AttachmentConfirmationState extends State<AttachmentConfirmation> {
       children: [
         Text('发送给 ${widget.recipient}', style: context.ui.caption),
         const SizedBox(height: 12),
-        SizedBox(
-          height: widget.paths.length.clamp(1, 5) * 48.0,
-          child: FastScrollView(
-            slivers: [
-              SliverFixedExtentList.builder(
-                itemExtent: 48,
-                itemCount: widget.paths.length,
-                itemBuilder: (context, index) {
-                  final path = widget.paths[index];
-                  final icon = LocalFiles.isImage(path)
-                      ? LucideIcons.image
-                      : LocalFiles.isVideo(path)
-                      ? LucideIcons.video
-                      : LucideIcons.file;
-                  return Row(
-                    children: [
-                      Icon(icon, size: 20, color: context.ui.muted),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Tooltip(
-                          message: path,
-                          child: Text(
-                            p.basename(path),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
+        attachments(),
         if (widget.paths.any(LocalFiles.isImage))
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('原图上传'),
-            subtitle: const Text('默认将图片压缩为 WebP'),
-            value: original,
-            onChanged: (v) => setState(() => original = v!),
-          ),
+          OriginalUploadRow(original, (v) => setState(() => original = v)),
         const SizedBox(height: 20),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, original),
-          child: Text('确认发送（${widget.paths.length}）'),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            const SizedBox(width: 12),
+            Flexible(
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context, original),
+                child: Text('确认发送（${widget.paths.length}）'),
+              ),
+            ),
+          ],
         ),
       ],
     ),

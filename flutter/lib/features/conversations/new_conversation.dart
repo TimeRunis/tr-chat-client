@@ -9,7 +9,7 @@ import '../../ui/theme.dart';
 import '../groups/history_policy.dart';
 import '../groups/friend_picker.dart';
 import '../groups/join_group.dart';
-import 'invitations.dart';
+import 'start_direct.dart';
 
 class NewConversation extends StatefulWidget {
   const NewConversation(this.chat, {super.key});
@@ -20,7 +20,6 @@ class NewConversation extends StatefulWidget {
 
 class _NewConversationState extends State<NewConversation> {
   int tab = 0;
-  bool get group => tab == 1;
   bool busy = false, openJoin = false;
   final userId = TextEditingController(), title = TextEditingController();
   final people = <Person>[];
@@ -37,11 +36,11 @@ class _NewConversationState extends State<NewConversation> {
   Future<void> submit({bool addOnly = false}) async {
     if (busy) return;
     final who = userId.text.trim();
-    if ((!group || addOnly) && who.isEmpty) {
+    if (addOnly && who.isEmpty) {
       setState(() => error = '请填写对方的用户 ID');
       return;
     }
-    if (group && !addOnly && title.text.trim().isEmpty) {
+    if (!addOnly && title.text.trim().isEmpty) {
       setState(() => error = '请填写群名称');
       return;
     }
@@ -53,32 +52,19 @@ class _NewConversationState extends State<NewConversation> {
       if (who.isNotEmpty) {
         final user = await widget.chat.lookup(who);
         if (!mounted) return;
-        if (group) {
-          if (!people.any((p) => p.id == user.id)) people.add(user);
-          userId.clear();
-          if (addOnly) return;
-        } else {
-          final pending = await widget.chat.create(
-            requestId: id,
-            peer: user.id,
-          );
-          if (mounted && pending != null) {
-            final message = applicationStatus(pending, widget.chat.me.id);
-            widget.chat.inform(message);
-          }
-        }
+        if (!people.any((p) => p.id == user.id)) people.add(user);
+        userId.clear();
+        if (addOnly) return;
       }
-      if (group) {
-        await widget.chat.create(
-          requestId: id,
-          title: title.text.trim(),
-          historyPolicy: policy,
-          openJoin: openJoin,
-          members: people.map((p) => p.id).toList(),
-        );
-        if (mounted && people.isNotEmpty) {
-          widget.chat.inform('群聊已创建，等待成员确认邀请');
-        }
+      await widget.chat.create(
+        requestId: id,
+        title: title.text.trim(),
+        historyPolicy: policy,
+        openJoin: openJoin,
+        members: people.map((p) => p.id).toList(),
+      );
+      if (mounted && people.isNotEmpty) {
+        widget.chat.inform('群聊已创建，等待成员确认邀请');
       }
       if (mounted) Navigator.pop(context);
     } on ChatError catch (e) {
@@ -105,53 +91,46 @@ class _NewConversationState extends State<NewConversation> {
           }
         }),
         const SizedBox(height: 16),
-        if (tab == 2)
+        if (tab == 0)
+          StartDirect(widget.chat)
+        else if (tab == 2)
           JoinGroup(widget.chat)
         else ...[
-          if (group) ...[
-            TextField(
-              controller: title,
-              enabled: !busy,
-              onChanged: (_) => id = ChatApi.newId(),
-              maxLength: 100,
-              decoration: const InputDecoration(
-                hintText: '群名称',
-                counterText: '',
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
           TextField(
-            autofocus: !group,
+            controller: title,
+            enabled: !busy,
+            onChanged: (_) => id = ChatApi.newId(),
+            maxLength: 100,
+            decoration: const InputDecoration(hintText: '群名称', counterText: ''),
+          ),
+          const SizedBox(height: 12),
+          TextField(
             controller: userId,
             keyboardType: TextInputType.number,
             enabled: !busy,
             onChanged: (_) => id = ChatApi.newId(),
-            onSubmitted: (_) => submit(addOnly: group),
+            onSubmitted: (_) => submit(addOnly: true),
             decoration: InputDecoration(
-              hintText: group ? '受邀成员用户 ID（选填）' : '对方的用户 ID',
+              hintText: '受邀成员用户 ID（选填）',
               prefixIcon: const Icon(LucideIcons.search, size: 18),
-              suffixIcon: group
-                  ? ToolButton(
-                      LucideIcons.plus,
-                      '加入邀请名单',
-                      () => submit(addOnly: true),
-                    )
-                  : null,
+              suffixIcon: ToolButton(
+                LucideIcons.plus,
+                '加入邀请名单',
+                () => submit(addOnly: true),
+              ),
             ),
           ),
-          if (group)
-            InviteFriend(
-              widget.chat,
-              people,
-              busy
-                  ? null
-                  : (p) => setState(() {
-                      if (!people.any((item) => item.id == p.id)) people.add(p);
-                      id = ChatApi.newId();
-                    }),
-            ),
-          if (group && people.isNotEmpty)
+          InviteFriend(
+            widget.chat,
+            people,
+            busy
+                ? null
+                : (p) => setState(() {
+                    if (!people.any((item) => item.id == p.id)) people.add(p);
+                    id = ChatApi.newId();
+                  }),
+          ),
+          if (people.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Wrap(
@@ -170,36 +149,34 @@ class _NewConversationState extends State<NewConversation> {
                 ],
               ),
             ),
-          if (group && people.isEmpty)
+          if (people.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Text('也可以在建群后邀请成员', style: context.ui.caption),
             ),
-          if (group)
-            HistorySetting(
-              policy,
-              busy
-                  ? null
-                  : (value) => setState(() {
-                      policy = value;
-                      id = ChatApi.newId();
-                    }),
-            ),
-          if (group)
-            JoinPolicySetting(
-              openJoin,
-              busy
-                  ? null
-                  : (v) => setState(() {
-                      openJoin = v;
-                      id = ChatApi.newId();
-                    }),
-            ),
+          HistorySetting(
+            policy,
+            busy
+                ? null
+                : (value) => setState(() {
+                    policy = value;
+                    id = ChatApi.newId();
+                  }),
+          ),
+          JoinPolicySetting(
+            openJoin,
+            busy
+                ? null
+                : (v) => setState(() {
+                    openJoin = v;
+                    id = ChatApi.newId();
+                  }),
+          ),
           if (error != null) ErrorLine(error!),
           const SizedBox(height: 20),
           FilledButton(
             onPressed: busy ? null : submit,
-            child: busy ? const Busy() : Text(group ? '创建群聊' : '发起私聊'),
+            child: busy ? const Busy() : const Text('创建群聊'),
           ),
         ],
       ],

@@ -6,12 +6,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../domain/alerts.dart';
+import '../domain/downloads.dart';
+import '../domain/file_size.dart';
 import 'android_notification_settings.dart';
 
 abstract interface class NotificationDevice {
   Future<bool> authorize({required bool request});
   Future<void> background(bool enable);
-  Future<void> show(MessageAlert alert, {required bool silent});
+  Future<void> show(MessageAlert alert, {required bool silent, int unread = 1});
+  Future<void> badge(Map<String, int> unread);
+  Future<void> downloads(String target, DownloadSummary? summary);
   Future<void> clear();
   Future<void> dismiss(String target);
   set onOpen(void Function(String)? callback);
@@ -73,7 +77,10 @@ class DeviceNotifications implements NotificationDevice {
       return await android!.areNotificationsEnabled() == true;
     }
     if (Platform.isIOS) {
-      if (request) await ios!.requestPermissions(alert: true, sound: true);
+      if (request || (await ios!.checkPermissions())?.isEnabled == true) {
+        // Existing installations requested alerts and sound without badges.
+        await ios!.requestPermissions(alert: true, sound: true, badge: true);
+      }
       return (await ios!.checkPermissions())?.isEnabled == true;
     }
     return Platform.isWindows;
@@ -96,12 +103,13 @@ class DeviceNotifications implements NotificationDevice {
           AndroidServiceForegroundType.foregroundServiceTypeRemoteMessaging,
         },
         notificationDetails: const AndroidNotificationDetails(
-          'connection',
+          'connection_v2',
           '后台连接',
           importance: Importance.low,
           priority: Priority.low,
           silent: true,
           ongoing: true,
+          channelShowBadge: false,
           showWhen: false,
           autoCancel: false,
           playSound: false,
@@ -122,7 +130,24 @@ class DeviceNotifications implements NotificationDevice {
       2;
 
   @override
-  Future<void> show(MessageAlert alert, {required bool silent}) async {
+  Future<void> badge(Map<String, int> unread) async {
+    if (Platform.isIOS) {
+      final total = unread.values.fold<int>(0, (n, count) => n + count);
+      await const MethodChannel('tr_chat/badge')
+          .invokeMethod<void>('set', total);
+    } else if (Platform.isAndroid) {
+      await AndroidNotificationSettings.updateBadge({
+        for (final entry in unread.entries) _id(entry.key): entry.value,
+      });
+    }
+  }
+
+  @override
+  Future<void> show(
+    MessageAlert alert, {
+    required bool silent,
+    int unread = 1,
+  }) async {
     await initialize();
     final channel = chatChannel(silent: silent);
     await _plugin.show(
@@ -135,6 +160,8 @@ class DeviceNotifications implements NotificationDevice {
           channel.id,
           channel.name,
           category: AndroidNotificationCategory.message,
+          number: unread,
+          channelShowBadge: true,
           visibility: NotificationVisibility.private,
           playSound: channel.playSound,
           enableVibration: channel.enableVibration,
@@ -158,7 +185,58 @@ class DeviceNotifications implements NotificationDevice {
   }
 
   @override
+  Future<void> downloads(String target, DownloadSummary? summary) async {
+    if (!Platform.isAndroid) return;
+    await initialize();
+    // ID 1 belongs to the connection service. Message IDs start at 2.
+    const id = 0;
+    if (summary == null) {
+      await _plugin.cancel(id: id);
+      return;
+    }
+    if (await android!.areNotificationsEnabled() != true) return;
+    final waiting = summary.waiting > 0 ? ' · ${summary.waiting} 个等待中' : '';
+    await _plugin.show(
+      id: id,
+      title: '正在下载 ${summary.active} 个文件 · ${summary.percent}%',
+      body:
+          '${readableSize(summary.received)} / '
+          '${readableSize(summary.total)}$waiting',
+      payload: target,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          'downloads',
+          '下载进度',
+          category: AndroidNotificationCategory.progress,
+          importance: Importance.low,
+          priority: Priority.low,
+          visibility: NotificationVisibility.private,
+          silent: true,
+          onlyAlertOnce: true,
+          ongoing: true,
+          autoCancel: false,
+          playSound: false,
+          enableVibration: false,
+          showWhen: false,
+          channelShowBadge: false,
+          timeoutAfter: 60000,
+          showProgress: true,
+          maxProgress: 100,
+          progress: summary.percent,
+        ),
+      ),
+    );
+  }
+
+  @override
   Future<void> dismiss(String target) => _plugin.cancel(id: _id(target));
   @override
-  Future<void> clear() => _plugin.cancelAll();
+  Future<void> clear() async {
+    if (!Platform.isAndroid) return _plugin.cancelAll();
+    // Changing message preferences must leave downloads and the service alone.
+    for (final notification in await _plugin.getActiveNotifications()) {
+      final id = notification.id;
+      if (id != null && id >= 2) await _plugin.cancel(id: id);
+    }
+  }
 }

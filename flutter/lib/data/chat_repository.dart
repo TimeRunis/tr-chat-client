@@ -304,17 +304,6 @@ class ChatRepository {
       }
     }
     if (closed) return;
-    for (final id in summaries.keys) {
-      final t = rooms[id];
-      if (t == null) continue;
-      final last = t.room.last;
-      if (last != null &&
-          last.roomId == t.room.id &&
-          last.seq >= t.room.visibleFrom &&
-          last.file != null) {
-        unawaited(cache?.warm(t.room, last.file!));
-      }
-    }
     _restorePending();
     loaded = true;
     await _prune();
@@ -423,12 +412,14 @@ class ChatRepository {
         : null;
     final preview = upload?.thumbnail;
     if (preview != null) _sentPreviews[msg.file!] = WeakReference(preview);
-    final caching = msg.file == null
+    // Receiving history or a push only indexes attachments. The visible
+    // thumbnail and the opened viewer decide which bytes to request.
+    final caching = upload == null
         ? null
         : cache?.warm(
             t.room,
             msg.file!,
-            source: upload == null ? null : File(upload.path),
+            source: File(upload.path),
             preview: preview,
           );
     final appended = t.append(msg);
@@ -486,6 +477,7 @@ class ChatRepository {
     required bool backwards,
     int? scanAfter,
     void Function()? onCached,
+    List<Message>? window,
   }) async {
     final room = t.room;
     final store = cache?.messages;
@@ -499,9 +491,13 @@ class ChatRepository {
         known[summary.seq] = summary;
       }
     }
-    Message? at(int seq) => t.changedAt(seq) ?? t.buffered[seq] ?? known[seq];
+    Message? at(int seq) => window != null
+        ? t.knownAt(seq) ?? known[seq]
+        : t.changedAt(seq) ?? t.buffered[seq] ?? known[seq];
     Future<void> consume(List<Message> items, bool older) async {
-      if (scanAfter != null) {
+      if (window != null) {
+        window.addAll(items);
+      } else if (scanAfter != null) {
         for (final m in items) {
           _track(t, t.latestVersion(m), read: scanAfter);
         }
@@ -514,7 +510,10 @@ class ChatRepository {
     var cursor = backwards ? last : first;
     bool inside(int seq) => seq >= first && seq <= last;
     while (inside(cursor) && live(t)) {
-      if (scanAfter == null && !backwards && cursor <= t.synced) {
+      if (window == null &&
+          scanAfter == null &&
+          !backwards &&
+          cursor <= t.synced) {
         cursor = t.synced + 1;
         continue;
       }
@@ -547,10 +546,82 @@ class ChatRepository {
           )) {
         throw const ChatError('消息记录不完整，请重试');
       }
-      if (generation == store?.generation) store?.put(room, page.items);
+      if (generation == store?.generation) {
+        store?.put(room, page.items);
+        if (window != null) {
+          // Focused pages bypass _merge but still belong in the file index.
+          final current = page.items.map(t.latestVersion).toList();
+          cache?.workspace.hideRecalled(room, current);
+          _index(t, current);
+        }
+      }
       cursor += count * step;
       await consume(page.items, cursor >= room.visibleFrom);
     }
+  }
+
+  // Never merge a distant page into the live sync cursor before the gap
+  // closes. A cache hit can be displayed even when its neighbours are missing.
+  Future<List<Message>> around(
+    Timeline t,
+    int seq, {
+    required bool local,
+  }) async {
+    final room = t.room;
+    if (!owns(t) || seq < room.localFrom || seq > max(t.latest, t.synced)) {
+      return [];
+    }
+    final first = max(room.localFrom, seq - 15);
+    final last = min(max(t.latest, t.synced), seq + 15);
+    final saved = cache?.messages.read(room, first, last);
+    Message? at(int i) => t.knownAt(i) ?? saved?[i];
+    final target = at(seq);
+    if (target != null) {
+      final result = [target];
+      for (var i = seq - 1; i >= first && at(i) != null; --i) {
+        result.add(at(i)!);
+      }
+      for (var i = seq + 1; i <= last && at(i) != null; ++i) {
+        result.add(at(i)!);
+      }
+      return result;
+    }
+    if (local || !live(t)) return [];
+    final page = <Message>[];
+    await _range(t, first, last, backwards: true, window: page);
+    return page;
+  }
+
+  Future<void> extendHistory(
+    Timeline t, {
+    required bool newer,
+    required bool local,
+  }) async {
+    final start = t.displayedOldest!;
+    final end = t.windowEnd!;
+    if (local || !live(t)) {
+      final page =
+          cache?.messages.page(
+            t.room,
+            before: newer ? t.latestStart : start,
+            after: newer ? end : null,
+            limit: 30,
+          ) ??
+          <Message>[];
+      if (newer && page.length < 30 && t.latestStart != null) {
+        page.add(t.knownAt(t.latestStart!)!);
+      }
+      t.showHistory(page, atStart: !newer && page.length < 30);
+      return;
+    }
+    final first = newer ? end + 1 : max(t.room.visibleFrom, start - 30);
+    final last = newer
+        ? min((t.oldest ?? t.latest + 1) - 1, end + 30)
+        : start - 1;
+    final page = <Message>[];
+    await _range(t, first, last, backwards: !newer, window: page);
+    if (!live(t) || t.displayedOldest != start || t.windowEnd != end) return;
+    t.showHistory(page);
   }
 
   Future<void> history(

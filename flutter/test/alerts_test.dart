@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tr_chat/application/background_refresh.dart';
 import 'package:tr_chat/application/desktop_tray.dart';
+import 'package:tr_chat/application/download_notifications.dart';
 import 'package:tr_chat/application/message_alerts.dart';
 import 'package:tr_chat/application/chat_controller.dart';
 import 'package:tr_chat/data/chat_repository.dart';
@@ -10,6 +11,7 @@ import 'package:tr_chat/data/device_notifications.dart';
 import 'package:tr_chat/data/device_store.dart';
 import 'package:tr_chat/data/live_connection.dart' as live;
 import 'package:tr_chat/domain/alerts.dart';
+import 'package:tr_chat/domain/downloads.dart';
 import 'package:tr_chat/domain/models.dart';
 
 import 'support/fixtures.dart';
@@ -34,9 +36,22 @@ class _Device implements NotificationDevice {
   }
 
   @override
-  Future<void> show(MessageAlert alert, {required bool silent}) async {
+  Future<void> show(
+    MessageAlert alert, {
+    required bool silent,
+    int unread = 1,
+  }) async {
     shown.add(alert);
     silentModes.add(silent);
+  }
+
+  @override
+  Future<void> downloads(String target, DownloadSummary? summary) async {}
+
+  final badges = <int>[];
+  @override
+  Future<void> badge(Map<String, int> unread) async {
+    badges.add(unread.values.fold<int>(0, (n, count) => n + count));
   }
 
   @override
@@ -65,6 +80,58 @@ void main() {
     await chat.sync(full: true);
   });
   tearDown(() => chat.dispose());
+
+  testWidgets('download notifications skip fast jobs and clear on completion', (
+    tester,
+  ) async {
+    final queue = Downloads();
+    final updates = <DownloadSummary?>[];
+    final alerts = DownloadNotifications(
+      queue,
+      (value) async => updates.add(value),
+    );
+    alerts.start();
+    final room = Conversation.fromJson(summary());
+    final first = DownloadItem(
+      const Attachment('a', 'a', 100, 'text/plain'),
+      room,
+    );
+    final next = DownloadItem(
+      const Attachment('b', 'b', 300, 'text/plain'),
+      room,
+    );
+    queue.start(first);
+    await tester.pump(const Duration(milliseconds: 300));
+    queue.remove(first);
+    await tester.pump(const Duration(seconds: 2));
+    expect(updates, [null]);
+    queue
+      ..start(first)
+      ..progress(first, .5)
+      ..enqueue(next);
+    await tester.pump(const Duration(milliseconds: 1300));
+    expect(updates.last, (active: 1, waiting: 1, received: 50, total: 100));
+    queue
+      ..start(next)
+      ..progress(next, .1)
+      ..progress(next, .5);
+    await tester.pump(const Duration(seconds: 1));
+    expect(updates.last, (active: 2, waiting: 0, received: 200, total: 400));
+    expect(updates.last!.percent, 50);
+    await tester.pump(const Duration(seconds: 3));
+    expect(updates, hasLength(3));
+    queue
+      ..remove(first)
+      ..remove(next);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(updates.last, isNull);
+    queue.start(first);
+    await tester.pump(const Duration(seconds: 2));
+    expect(updates.last, isNotNull);
+    await alerts.stop();
+    expect(updates.last, isNull);
+    queue.dispose();
+  });
 
   Message sample(int seq, {String id = '2', String sender = '2'}) =>
       Message('m$seq', id, sender, 'c$seq', '聊天内容', DateTime.now(), seq);
@@ -129,6 +196,41 @@ void main() {
       expect(device.shown, isEmpty);
       push(sample(4));
       expect(chat.alerts.banner, isNull);
+    },
+  );
+
+  test(
+    'badge totals messages and follows receipts, removal and logout',
+    () async {
+      await chat.alerts.restore();
+      await Future<void>.delayed(Duration.zero);
+      expect(device.badges.last, 2);
+      final room = chat.repo.rooms['2']!.room;
+      room.unread = 5;
+      chat.alerts.reconcile(foreground: true, visible: null);
+      await Future<void>.delayed(Duration.zero);
+      expect(device.badges.last, 6);
+      chat.live.onEvent('read.updated', {
+        'membershipId': room.membership,
+        'conversationId': room.id,
+        'readSeq': '${room.latest}',
+        'unreadCount': '0',
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(device.badges.last, 1);
+      chat.live.onEvent('conversation.changed', {
+        'conversationId': '3',
+        'membershipId': 'm3',
+        'active': false,
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(device.badges.last, 0);
+      room.unread = 4;
+      chat.alerts.reconcile(foreground: true, visible: null);
+      await Future<void>.delayed(Duration.zero);
+      expect(device.badges.last, 4);
+      await chat.alerts.stop();
+      expect(device.badges.last, 0);
     },
   );
 
@@ -302,8 +404,14 @@ void main() {
       expect(await refresh(), isTrue);
       expect(await refresh(), isTrue);
       expect(device.shown, hasLength(1));
+      expect(device.badges.last, 2);
+      api.rows[1]['unreadCount'] = '0';
+      expect(await refresh(), isTrue);
+      expect(device.badges.last, 1);
+      final writes = device.badges.length;
       store.values.remove('trchat.session');
       expect(await refresh(), isTrue);
+      expect(device.badges, hasLength(writes));
       expect(device.shown, hasLength(1));
     },
   );

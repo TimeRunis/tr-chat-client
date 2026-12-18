@@ -47,12 +47,7 @@ class Timeline {
   }
 
   Message latestVersion(Message m) {
-    final known =
-        _changes[m.seq] ??
-        _messages[m.seq] ??
-        buffered[m.seq] ??
-        _local?[m.seq] ??
-        (room.last?.seq == m.seq ? room.last : null);
+    final known = knownAt(m.seq);
     if (known == null) return m;
     return known.id != m.id || known.recalled || known.changeSeq >= m.changeSeq
         ? known
@@ -67,6 +62,7 @@ class Timeline {
     _changes[m.seq] = current;
     if (_messages.containsKey(m.seq)) _messages[m.seq] = current;
     if (buffered.containsKey(m.seq)) buffered[m.seq] = current;
+    if (_window?.containsKey(m.seq) == true) _window![m.seq] = current;
     if (_local?.containsKey(m.seq) == true) _local![m.seq] = current;
     if (room.last?.id == current.id) room.last = current;
     return current;
@@ -77,6 +73,64 @@ class Timeline {
   int get latest {
     final seq = buffered.lastKey() ?? 0;
     return seq > room.latest ? seq : room.latest;
+  }
+
+  // A distant jump opens a separate contiguous block. New pushes and sync
+  // still extend the live tail, never the gap between the two blocks.
+  SplayTreeMap<int, Message>? _window;
+  int? _focusSeq;
+  bool _windowAtStart = false;
+  bool get hasNewer => _window != null;
+  int? get windowEnd => _window?.lastKey();
+  int? get displayedOldest => _displayed.firstKey();
+  int? get displayedNewest => _displayed.lastKey();
+  SplayTreeMap<int, Message> get _displayed => _window ?? _local ?? _messages;
+  Message? displayedAt(int seq) => _displayed[seq];
+  Message? knownAt(int seq) =>
+      _changes[seq] ??
+      _messages[seq] ??
+      buffered[seq] ??
+      _window?[seq] ??
+      _local?[seq] ??
+      (room.last?.seq == seq ? room.last : null);
+  bool inLatest(int seq) => (_local ?? _messages).containsKey(seq);
+  int? get latestStart => (_local ?? _messages).firstKey();
+  void showLatest() {
+    _window = null;
+    _focusSeq = null;
+    _windowAtStart = false;
+  }
+
+  void showHistory(List<Message> page, {int? focus, bool atStart = false}) {
+    if (focus != null) {
+      showLatest();
+      _focusSeq = focus;
+    }
+    if (_focusSeq == null) return;
+    if (atStart) _windowAtStart = true;
+    final block = _window ??= SplayTreeMap<int, Message>();
+    for (final m in page) {
+      block[m.seq] = applyVersion(m);
+    }
+    _joinHistory();
+  }
+
+  void _joinHistory() {
+    final block = _window;
+    if (block == null ||
+        latestStart == null ||
+        block.lastKey()! + 1 < latestStart!) {
+      return;
+    }
+    // A push ahead of the synced tail cannot close an unverified gap.
+    if (!showingLocal && block.lastKey()! > synced) return;
+    (_local ?? _messages).addAll(block);
+    if (showingLocal) {
+      _localHasOlder = !_windowAtStart && localOldest! > room.localFrom;
+    } else {
+      _hasOlder = oldest! > room.visibleFrom;
+    }
+    showLatest();
   }
 
   // Offline rows can span gaps. They must never advance the live sync or read cursor.
@@ -104,17 +158,35 @@ class Timeline {
     }
     _local = null;
     _hasOlder = oldest != null && oldest! > room.visibleFrom;
+    // Offline paging may have crossed holes. Only keep the contiguous part
+    // containing the jump target when rejoining online history.
+    if (_window case final block?) {
+      var first = _focusSeq!, last = first;
+      while (block.containsKey(first - 1)) {
+        first--;
+      }
+      while (block.containsKey(last + 1)) {
+        last++;
+      }
+      block.removeWhere((seq, _) => seq < first || seq > last);
+      _windowAtStart = false;
+      _joinHistory();
+    }
   }
 
-  List<Message> get messages =>
-      (_local ?? _messages).values.toList(growable: false);
+  List<Message> get messages => _displayed.values.toList(growable: false);
   int get synced => _messages.lastKey() ?? (room.visibleFrom - 1);
   int? get oldest => _messages.firstKey();
-  bool get hasOlder => showingLocal ? _localHasOlder : _hasOlder;
+  bool get hasOlder => hasNewer
+      ? !_windowAtStart && displayedOldest! > room.localFrom
+      : showingLocal
+      ? _localHasOlder
+      : _hasOlder;
   bool initialized = false,
       _hasOlder = false,
       loading = false,
       retryOlder = false,
+      retryNewer = false,
       busyOlder = false;
   String? error;
   String draft = '';
@@ -147,6 +219,7 @@ class Timeline {
     }
     if (moreBefore != null) _hasOlder = moreBefore;
     initialized = true;
+    _joinHistory();
   }
 
   void replaceSummary(Conversation next) {

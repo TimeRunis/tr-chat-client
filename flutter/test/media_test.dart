@@ -39,7 +39,8 @@ class _Files extends PreviewFiles {
     void Function(double) progress,
   ) async {
     downloads++;
-    if (started != null) {
+    if (started != null && !started!.isCompleted) {
+      progress(1 / file.size);
       started!.complete();
       await token.whenCancel;
       throw const ChatError('已取消', 499);
@@ -256,6 +257,121 @@ void main() {
       await cache.close();
       cache = AttachmentCache(root, api)..localOnly = true;
       expect(await cache.thumbnail(room, attachment), bytes);
+    },
+  );
+
+  test(
+    'summary, history, push and group files never prefetch originals',
+    () async {
+      final server = PreviewApi();
+      final repo = ChatRepository(
+        server,
+        me,
+        Outbox(MemoryStore(), 'inbox'),
+        cache: cache,
+      );
+      final chat = ChatController(repo, () {});
+      addTearDown(chat.dispose);
+      Message item(int seq, Attachment file) => Message(
+        'm$seq',
+        room.id,
+        lin.id,
+        'c$seq',
+        '',
+        DateTime.now(),
+        seq,
+        file: file,
+      );
+      final files = [item(1, photo), item(2, video), item(3, document)];
+      server.messages[room.id] = files;
+      server.rows.add(summary(latest: 3, last: files.last));
+      await repo.refresh();
+      final t = repo.rooms[room.id]!;
+      await repo.history(t);
+      repo.accept(
+        t,
+        item(4, const Attachment('d', 'incoming.jpg', 3, 'image/jpeg')),
+      );
+      expect(
+        (await chat.groupFiles(t, FileCategory.all, null)).items,
+        hasLength(3),
+      );
+      expect(api.previews, 0);
+      expect(await cache.thumbnail(t.room, photo), [1, 2, 3]);
+      expect(await cache.thumbnail(t.room, video), [1, 2, 3]);
+      expect(api.previews, 2);
+      expect(cache.downloads.isEmpty, isTrue);
+      expect(api.downloads, 0);
+      await chat.original(t, photo, (_) {});
+      expect(api.downloads, 1);
+      expect(await cache.lookup(t.room, video), isNull);
+      expect(await cache.lookup(t.room, document), isNull);
+    },
+  );
+
+  test(
+    'network list excludes cached files, local copies and thumbnails',
+    () async {
+      await cache.warm(room, document);
+      api.started = Completer();
+      final slow = cache.warm(room, video);
+      await api.started!.future;
+      final queue = cache.downloads;
+      expect(queue.active.single.file, video);
+      expect(queue.active.single.received, 1);
+      expect(queue.active.single.conversation, room.title);
+      final queued = cache.warm(room, photo);
+      final duplicate = cache.warm(room, photo);
+      await cache.thumbnail(room, photo);
+      await cache.warm(room, document).timeout(const Duration(seconds: 2));
+      expect(queue.waiting.single.file, photo);
+      expect(queue.active.single.file, video);
+      final source = await File('${root.path}/source').writeAsString('xyz');
+      await cache.warm(room, photo, source: source);
+      await Future.wait([queued, duplicate]);
+      expect(queue.waiting, isEmpty);
+      expect(queue.active.single.file, video);
+      expect(api.downloads, 2);
+      await cache.stopTransfers(room);
+      await slow;
+      expect(queue.active, isEmpty);
+      expect(queue.waiting, isEmpty);
+    },
+  );
+
+  test('opening a queued photo bypasses a slow background download', () async {
+    api.started = Completer();
+    final slow = cache.warm(room, video);
+    await api.started!.future;
+    final queued = cache.warm(room, photo);
+    expect(await cache.thumbnail(room, photo), [1, 2, 3]);
+    expect(api.downloads, 1);
+    final opened = await cache
+        .original(room, photo)
+        .timeout(const Duration(seconds: 2));
+    expect(await opened.readAsString(), 'abc');
+    await queued;
+    expect(api.downloads, 2);
+    await cache.stopTransfers(room);
+    await slow;
+  });
+
+  test(
+    'sent photos reach disk even while a background download stalls',
+    () async {
+      api.started = Completer();
+      final slow = cache.warm(room, video);
+      await api.started!.future;
+      final source = await File('${root.path}/sent.jpg').writeAsString('xyz');
+      final queued = cache.warm(room, photo);
+      await cache
+          .warm(room, photo, source: source)
+          .timeout(const Duration(seconds: 2));
+      await queued;
+      expect(await (await cache.lookup(room, photo))!.readAsString(), 'xyz');
+      expect(api.downloads, 1);
+      await cache.stopTransfers(room);
+      await slow;
     },
   );
 

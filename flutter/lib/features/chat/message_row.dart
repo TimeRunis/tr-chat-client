@@ -91,6 +91,7 @@ class MessageRow extends StatelessWidget {
       FileCategory.image || FileCategory.video => true,
       _ => false,
     };
+    final sending = pending != null && !failed && !uploading && !media;
     return Padding(
       padding: EdgeInsets.only(top: showName ? 10 : 0),
       child: Column(
@@ -224,31 +225,27 @@ class MessageRow extends StatelessWidget {
                             child: Text('已编辑', style: caption),
                           ),
                         ),
-                      if (pending != null && !uploading && (!media || failed))
-                        failed
-                            ? Wrap(
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                alignment: WrapAlignment.end,
-                                children: [
-                                  Text(
-                                    pending!.error ?? '未确认发送',
-                                    style: ui.caption.copyWith(
-                                      color: ui.danger,
-                                    ),
-                                  ),
-                                  TextButton(
-                                    onPressed: retry,
-                                    child: const Text('重试'),
-                                  ),
-                                  ToolButton(
-                                    LucideIcons.x,
-                                    '移除待发消息',
-                                    discard,
-                                    size: 15,
-                                  ),
-                                ],
-                              )
-                            : Text('发送中…', style: ui.caption),
+                      if (failed)
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          alignment: WrapAlignment.end,
+                          children: [
+                            Text(
+                              pending!.error ?? '未确认发送',
+                              style: ui.caption.copyWith(color: ui.danger),
+                            ),
+                            TextButton(
+                              onPressed: retry,
+                              child: const Text('重试'),
+                            ),
+                            ToolButton(
+                              LucideIcons.x,
+                              '移除待发消息',
+                              discard,
+                              size: 15,
+                            ),
+                          ],
+                        ),
                     ],
                   ),
                 ),
@@ -257,7 +254,33 @@ class MessageRow extends StatelessWidget {
                 const SizedBox(width: 5),
                 SizedBox(
                   width: 44,
-                  child: showName ? Center(child: avatar) : null,
+                  height: showName || sending ? 36 : 0,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (showName) avatar!,
+                      if (sending)
+                        Align(
+                          alignment: showName
+                              ? Alignment.bottomLeft
+                              : Alignment.center,
+                          child: Tooltip(
+                            message: '发送中…',
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: surface,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                LucideIcons.clock,
+                                color: caption.color,
+                                size: 14,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ],
             ],

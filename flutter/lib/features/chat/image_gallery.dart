@@ -7,13 +7,17 @@ import '../../domain/models.dart';
 import '../../domain/timeline.dart';
 import '../../ui/controls.dart';
 import '../../ui/file_card.dart';
+import '../../ui/message_scroll.dart';
 import '../../ui/theme.dart';
 import '../../ui/transitions.dart';
 import '../../ui/motion.dart';
 import 'attachment_view.dart';
 import 'thumbnail.dart';
 
-typedef GalleryPhoto = ({String messageId, Attachment file});
+typedef GalleryPhoto = ({String messageId, Attachment file, int seq});
+
+GalleryPhoto _photo(ForwardSource item) =>
+    (messageId: item.messageId, file: item.file!, seq: item.seq);
 
 typedef NextFiles = Future<List<GroupFile>?> Function();
 
@@ -24,6 +28,7 @@ void openAttachment(
   String messageId,
   Attachment file, {
   required ValueChanged<BuildContext> showGrid,
+  required LocateMessage locate,
   List<GroupFile>? files,
   NextFiles? nextFiles,
 }) {
@@ -40,12 +45,12 @@ void openAttachment(
   final photos = <GalleryPhoto>[
     if (file.image && files != null)
       for (final item in files)
-        if (item.file.image) (messageId: item.messageId, file: item.file),
+        if (item.file.image) _photo(item),
     if (file.image && files == null)
       // Keep newest at index zero in both sources. Reverse the chat viewport
       // so older photos appear on the left without moving the current page.
       for (final m in timeline.messages.reversed)
-        if (m.file?.image == true) (messageId: m.id, file: m.file!),
+        if (m.file?.image == true) _photo(m),
   ];
   final index = photos.indexWhere((p) => p.messageId == messageId);
   if (file.image && index < 0) return;
@@ -71,6 +76,7 @@ void openAttachment(
               fromFiles: files != null,
               nextFiles: nextFiles,
               showGrid: showGrid,
+              locate: locate,
             ),
     ),
   );
@@ -86,12 +92,14 @@ class ImageGallery extends StatefulWidget {
     required this.fromFiles,
     this.nextFiles,
     required this.showGrid,
+    required this.locate,
   });
   final List<GalleryPhoto> photos;
   final int initialIndex;
   final bool fromFiles;
   final NextFiles? nextFiles;
   final ValueChanged<BuildContext> showGrid;
+  final LocateMessage locate;
   final ChatController chat;
   final Timeline timeline;
   @override
@@ -110,9 +118,7 @@ class _ImageGalleryState extends State<ImageGallery> {
   bool preview(GalleryPhoto photo) =>
       photo.file.previewOnly && !originals.contains(photo.messageId);
   late int recallCount;
-  int? get oldest => widget.timeline.showingLocal
-      ? widget.timeline.localOldest
-      : widget.timeline.oldest;
+  int? get oldest => widget.timeline.displayedOldest;
   int? historyStart;
   late final ids = photos.map((photo) => photo.messageId).toSet();
   bool fetching = false, waitingForHistory = false, scheduled = false;
@@ -145,9 +151,7 @@ class _ImageGalleryState extends State<ImageGallery> {
         if (widget.fromFiles) {
           final page = await widget.nextFiles?.call();
           if (page == null || !mounted || expired) return;
-          candidates = page
-              .where((f) => f.file.image)
-              .map((f) => (messageId: f.messageId, file: f.file));
+          candidates = page.where((f) => f.file.image).map(_photo);
         } else {
           if (t.loading || t.busyOlder) {
             waitingForHistory = true;
@@ -169,7 +173,7 @@ class _ImageGalleryState extends State<ImageGallery> {
               .toList()
               .reversed
               .where((m) => m.file?.image == true)
-              .map((m) => (messageId: m.id, file: m.file!));
+              .map(_photo);
         }
         final more = candidates
             .where((p) => !t.isRecalled(p.messageId) && ids.add(p.messageId))
@@ -418,7 +422,9 @@ class _ImageGalleryState extends State<ImageGallery> {
                                 widget.timeline,
                                 photo.file,
                                 messageId: id,
-                                previewOnly: preview(photo),
+                                // A partially dragged neighbour may be built
+                                // without ever becoming the opened photo.
+                                previewOnly: i != index || preview(photo),
                                 onPreviewStatus: (missing) {
                                   if (!mounted) return;
                                   setState(() {
@@ -459,6 +465,19 @@ class _ImageGalleryState extends State<ImageGallery> {
                                   icon: const Icon(LucideIcons.x),
                                 ),
                                 const Spacer(),
+                                IconButton(
+                                  tooltip: '定位到消息',
+                                  onPressed: () {
+                                    if (expired) return;
+                                    final photo = photos[index];
+                                    widget.locate(
+                                      context,
+                                      photo.messageId,
+                                      photo.seq,
+                                    );
+                                  },
+                                  icon: const Icon(LucideIcons.locateFixed),
+                                ),
                                 IconButton(
                                   tooltip: '图片网格',
                                   onPressed: () => widget.showGrid(context),

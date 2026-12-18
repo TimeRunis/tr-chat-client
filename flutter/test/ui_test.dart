@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -12,7 +13,10 @@ import 'package:tr_chat/application/windows_clipboard.dart';
 import 'package:tr_chat/data/attachment_cache.dart';
 import 'package:tr_chat/domain/timeline.dart';
 import 'package:tr_chat/domain/alerts.dart';
+import 'package:tr_chat/domain/downloads.dart';
 import 'package:tr_chat/ui/message_banner.dart';
+import 'package:tr_chat/ui/menu_row.dart';
+import 'package:tr_chat/ui/tab_refraction.dart';
 import 'package:tr_chat/ui/zoom_image.dart';
 import 'package:tr_chat/application/incoming_files.dart';
 import 'package:tr_chat/features/chat/incoming_files.dart';
@@ -62,7 +66,8 @@ class _GalleryCache extends AttachmentCache {
   _GalleryCache(this.photo, this.bytes) : super.forCleanup(photo.parent);
   final File photo;
   final Uint8List bytes;
-  int downloads = 0;
+  final requested = <String>[];
+  final missingThumbs = <String>{};
 
   @override
   Future<File?> lookup(
@@ -72,26 +77,55 @@ class _GalleryCache extends AttachmentCache {
   }) async => file.id == 'cached' ? photo : null;
 
   @override
-  Future<Uint8List> thumbnail(Conversation room, Attachment file) async =>
-      bytes;
+  Future<Uint8List> thumbnail(Conversation room, Attachment file) async {
+    if (missingThumbs.contains(file.id)) throw const ChatError('无缩略图', 404);
+    return bytes;
+  }
 
   @override
   Future<File> original(
     Conversation room,
     Attachment file, {
     void Function(double)? progress,
+    bool background = false,
   }) async {
-    downloads++;
+    requested.add(file.id);
     return photo;
   }
 }
 
-Future<ChatController> workspace(WidgetTester tester, Size size) async {
+Future<void> waitForConfirmation(WidgetTester tester, int count) async {
+  for (var i = 0; i < 80 && find.text('发送附件').evaluate().isEmpty; i++) {
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+  await tester.pumpAndSettle();
+  expect(find.text('确认发送（$count）'), findsOneWidget);
+}
+
+Finder originalUploadSwitch() => find.descendant(
+  of: find.widgetWithText(MenuRow, '原图上传'),
+  matching: find.byType(Switch),
+);
+
+Future<ChatController> workspace(
+  WidgetTester tester,
+  Size size, {
+  AttachmentCache? cache,
+  bool dismissOnOutsideTap = false,
+}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
   final api = PreviewApi()..populate();
-  final repo = ChatRepository(api, me, Outbox(MemoryStore(), 'test'));
+  final repo = ChatRepository(
+    api,
+    me,
+    Outbox(MemoryStore(), 'test'),
+    cache: cache,
+  );
   await repo.refresh();
   final chat = ChatController(repo, () {});
   addTearDown(chat.dispose);
@@ -100,7 +134,20 @@ Future<ChatController> workspace(WidgetTester tester, Size size) async {
       theme: const Palette(false).theme,
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('zh', 'CN')],
-      builder: (context, child) => AccountTheme(chat, child: child!),
+      builder: (context, child) => AccountTheme(
+        chat,
+        child: !dismissOnOutsideTap
+            ? child!
+            : Actions(
+                actions: {
+                  EditableTextTapOutsideIntent:
+                      CallbackAction<EditableTextTapOutsideIntent>(
+                        onInvoke: (event) => event.focusNode.unfocus(),
+                      ),
+                },
+                child: child!,
+              ),
+      ),
       home: Workspace(chat, logout: () {}),
     ),
   );
@@ -109,6 +156,87 @@ Future<ChatController> workspace(WidgetTester tester, Size size) async {
 }
 
 void main() {
+  testWidgets('downloads opens from the sidebar, search and a notification', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('tr-download-view-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final cache = AttachmentCache.forCleanup(root);
+    final chat = await workspace(tester, const Size(360, 740), cache: cache);
+    expect(find.byTooltip('查看下载进度'), findsNothing);
+    await tester.tap(find.byTooltip('账号与外观'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下载'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无下载任务'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    final movie = DownloadItem(
+      const Attachment('movie', '旅行.mp4', 8192, 'video/mp4'),
+      Conversation.fromJson(summary(title: '旅行群')),
+    );
+    final photo = DownloadItem(
+      const Attachment('photo', '照片.jpg', 1234, 'image/jpeg'),
+      Conversation.fromJson(summary(title: '小张')),
+    );
+    cache.downloads
+      ..start(movie)
+      ..progress(movie, .25)
+      ..enqueue(photo);
+    await tester.pump(const Duration(milliseconds: 250));
+    final start = tester.getCenter(find.byTooltip('查看下载进度'));
+    await tester.tap(find.byTooltip('查看下载进度'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final transition = tester.widget<ConversationReveal>(
+      find.ancestor(
+        of: find.text('旅行.mp4'),
+        matching: find.byType(ConversationReveal),
+      ),
+    );
+    expect(transition.origin!.center, start);
+    expect(transition.progress, inExclusiveRange(0, 1));
+    await tester.pumpAndSettle();
+    expect(find.text('正在下载 · 1'), findsOneWidget);
+    expect(find.text('旅行.mp4'), findsOneWidget);
+    expect(find.text('旅行群'), findsOneWidget);
+    expect(find.text('2.0 KiB / 8.0 KiB'), findsOneWidget);
+    expect(find.text('25%'), findsOneWidget);
+    expect(find.text('等待中 · 1'), findsOneWidget);
+    expect(find.text('照片.jpg'), findsOneWidget);
+    await tester.tap(find.byTooltip('暂停下载').first);
+    await tester.pumpAndSettle();
+    expect(find.text('已暂停 · 1'), findsOneWidget);
+    await tester.tap(find.byTooltip('继续下载'));
+    await tester.pumpAndSettle();
+    expect(find.text('等待中 · 2'), findsOneWidget);
+    await tester.tap(find.byTooltip('管理下载'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全部暂停'));
+    await tester.pumpAndSettle();
+    expect(find.text('已暂停 · 2'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    final payload = jsonEncode([chat.alerts.account, 'downloads']);
+    for (var i = 0; i < 2; i++) {
+      chat.alerts.open(payload);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('旅行.mp4'), findsOneWidget);
+    await tester.tap(find.byTooltip('取消下载').first);
+    await tester.pumpAndSettle();
+    expect(find.text('已暂停 · 1'), findsOneWidget);
+    await tester.tap(find.byTooltip('取消下载'));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('暂无下载任务'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('账号与外观'), findsOneWidget);
+    expect(find.byTooltip('查看下载进度'), findsNothing);
+  });
+
   testWidgets(
     'tapping outside closes the mobile keyboard and preserves the input',
     (tester) async {
@@ -314,10 +442,15 @@ void main() {
             tester.element(find.byType(ChatView)),
             rootNavigator: true,
           ).push(
-            MaterialPageRoute<void>(builder: (_) => GroupFiles(chat, source)),
+            MaterialPageRoute<void>(
+              builder: (_) => GroupFiles(chat, source, locate: (_, _, _) {}),
+            ),
           );
           await tester.pumpAndSettle();
           await tester.longPress(find.text(file.name));
+          await tester.pumpAndSettle();
+          expect(find.text('定位到消息'), findsOneWidget);
+          await tester.tap(find.text('转发'));
           await tester.pumpAndSettle();
         }
         final target = chat.repo.rooms[id]!;
@@ -728,15 +861,44 @@ void main() {
     await chat.appearance.save({'light.accent': color.toARGB32()});
     await tester.pumpAndSettle();
     final lens = find.byKey(const ValueKey('liquid-lens'));
+    bool sampling() => tester
+        .widget<SnapshotWidget>(
+          find.descendant(
+            of: find.byType(TabRefraction),
+            matching: find.byType(SnapshotWidget),
+          ),
+        )
+        .controller
+        .allowSnapshotting;
     expect(lens, findsNothing);
+    expect(sampling(), isFalse);
     expect(tester.widget<Text>(find.text('全部')).style!.color, color);
     await tester.tap(find.text('群聊'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 115));
     expect(lens, findsOneWidget);
+    expect(sampling(), isTrue);
+    expect(tester.getSize(lens).height, greaterThan(66));
     await tester.pumpAndSettle();
     expect(lens, findsNothing);
-    await chat.performance.save(glass: false);
+    expect(sampling(), isFalse);
+    final drag = await tester.startGesture(tester.getCenter(find.text('群聊')));
+    await drag.moveBy(const Offset(-45, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(sampling(), isTrue);
+    expect(tester.getSize(lens).width, greaterThan(130));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(sampling(), isFalse);
+    await chat.performance.save(animations: false);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('私聊'));
+    await tester.pump();
+    expect(lens, findsNothing);
+    expect(sampling(), isFalse);
+    expect(tester.widget<Text>(find.text('私聊')).style!.color, color);
+    await chat.performance.save(glass: false, animations: true);
     await tester.pumpAndSettle();
     await tester.tap(find.text('全部'));
     await tester.pump();
@@ -749,6 +911,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.element(find.text('玻璃效果')).accent, color);
   });
+
+  testWidgets(
+    'Windows dragging out of a hovered tab leaves only the glass lens',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 780));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      final start = tester.getCenter(find.text('未读'));
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(start);
+      await tester.pumpAndSettle();
+      final hoverColor = Theme.of(tester.element(find.text('未读'))).hoverColor;
+      final hover = find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.decoration is ShapeDecoration &&
+            (w.decoration as ShapeDecoration).shape is StadiumBorder &&
+            (w.decoration as ShapeDecoration).color == hoverColor,
+      );
+      expect(hover, findsOneWidget);
+      await mouse.down(start);
+      await tester.pump(const Duration(milliseconds: 700));
+      await mouse.moveBy(const Offset(-12, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      await mouse.moveTo(tester.getCenter(find.text('全部')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const ValueKey('liquid-lens')), findsOneWidget);
+      expect(hover, findsNothing);
+      expect(
+        tester.widget<InkWell>(find.widgetWithText(InkWell, '未读')).hoverColor,
+        Colors.transparent,
+      );
+      await mouse.up();
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+      chat.stop();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   testWidgets(
     'unread mentions replace latest preview and jump across history pages',
@@ -948,6 +1150,74 @@ void main() {
   );
 
   testWidgets(
+    'list requests only autoplay originals, including when thumbnails fail',
+    (tester) async {
+      final photo = File('tool/media/flutter_assets/preview/gecko-320-213.jpg');
+      final cache = _GalleryCache(
+        photo,
+        (await tester.runAsync(photo.readAsBytes))!,
+      )..missingThumbs.addAll(['photo', 'video', 'sticker', 'large', 'small']);
+      final repo = ChatRepository(
+        PreviewApi(),
+        me,
+        Outbox(MemoryStore(), 'list'),
+        cache: cache,
+      );
+      final t = Timeline(Conversation.fromJson(summary()));
+      repo.rooms[t.room.id] = t;
+      final chat = ChatController(repo, () {});
+      addTearDown(chat.dispose);
+      const files = [
+        Attachment('photo', 'a.jpg', 30000, 'image/jpeg'),
+        Attachment('video', 'b.mp4', 12000000, 'video/mp4'),
+        Attachment('sticker', 'c.png', 3000, 'image/png', isSticker: true),
+        Attachment(
+          'large',
+          'd.gif',
+          Attachment.autoImageLimit + 1,
+          'image/gif',
+          isAnimated: true,
+        ),
+        Attachment(
+          'small',
+          'e.gif',
+          Attachment.autoImageLimit,
+          'image/gif',
+          isAnimated: true,
+        ),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: const Palette(false).theme,
+          home: Scaffold(
+            body: Column(
+              children: [
+                for (final file in files)
+                  SizedBox(
+                    width: 120,
+                    height: 100,
+                    child: Thumbnail(
+                      chat,
+                      t,
+                      file,
+                      messageId: file.id,
+                      compact: true,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(cache.requested, ['small']);
+      await chat.performance.save(autoplay: false);
+      await tester.pump();
+      expect(cache.requested, ['small']);
+    },
+  );
+
+  testWidgets(
     'cached large photo opens from disk and the next missing photo stays opt-in',
     (tester) async {
       final image = File('tool/media/flutter_assets/preview/gecko-320-213.jpg');
@@ -975,6 +1245,7 @@ void main() {
               for (final id in ['cached', 'uncached'])
                 (
                   messageId: id,
+                  seq: id == 'cached' ? 1 : 2,
                   file: Attachment(
                     id,
                     'photo.jpg',
@@ -986,6 +1257,7 @@ void main() {
             initialIndex: 0,
             fromFiles: false,
             showGrid: (_) {},
+            locate: (_, _, _) {},
           ),
         ),
       );
@@ -998,7 +1270,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
       expect(find.text('显示原图  6.0 MiB'), findsOneWidget);
-      expect(cache.downloads, 0);
+      expect(cache.requested, isEmpty);
     },
   );
 
@@ -1017,6 +1289,7 @@ void main() {
             for (final id in ['1-1', '1-2'])
               (
                 messageId: id,
+                seq: int.parse(id.split('-').last),
                 file: Attachment(
                   id,
                   'image.jpg',
@@ -1028,6 +1301,7 @@ void main() {
           initialIndex: 0,
           fromFiles: true,
           showGrid: (_) {},
+          locate: (_, _, _) {},
         ),
       ),
     );
@@ -1224,7 +1498,11 @@ void main() {
         tester.element(find.byType(ChatView)),
         rootNavigator: true,
       );
-      nav.push(MaterialPageRoute<void>(builder: (_) => GroupFiles(chat, t)));
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => GroupFiles(chat, t, locate: (_, _, _) {}),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('notes.txt'), findsOneWidget);
       final recalled = api.updateMessage(t.room, m.id);
@@ -1279,6 +1557,198 @@ void main() {
   );
 
   testWidgets(
+    'file menu locates older history through group details without dismissing mentions',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 790));
+      final api = chat.repo.api as PreviewApi;
+      final rows = api.messages['1']!;
+      for (var seq = 8; seq <= 88; seq++) {
+        rows.add(
+          Message(
+            'msg-$seq',
+            '1',
+            '2',
+            'c$seq',
+            seq == 75 ? '@林一 你好' : '记录 $seq',
+            DateTime.now(),
+            seq,
+            file: seq == 9
+                ? const Attachment('f9', '项目.txt', 3, 'text/plain')
+                : null,
+          ),
+        );
+      }
+      api.rows.first.addAll(
+        summary(
+          membership: 'm1',
+          latest: rows.length,
+          unread: 81,
+          last: rows.last,
+        ),
+      );
+      await chat.sync(full: true);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      expect(chat.active!.oldest, greaterThan(9));
+      await tester.tap(find.byTooltip('群聊信息'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('群文件'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text('项目.txt'),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('转发'), findsOneWidget);
+      await tester.tap(find.text('定位到消息'));
+      await tester.pumpAndSettle();
+      expect(find.byType(GroupFiles), findsNothing);
+      expect(find.byType(PanelDialog), findsNothing);
+      expect(find.byKey(const ValueKey('msg-9')).hitTestable(), findsOneWidget);
+      expect(find.text('有人@我'), findsOneWidget);
+      final target = find.byKey(const ValueKey('msg-9'));
+      final list = find
+          .ancestor(of: target, matching: find.byType(CustomScrollView))
+          .first;
+      expect(
+        tester.getCenter(target).dy,
+        closeTo(tester.getCenter(list).dy, 1),
+      );
+      expect(chat.active!.windowEnd, 24);
+      final scroll = tester.widget<CustomScrollView>(list).controller!;
+      final bounds = tester.getRect(list);
+      final edge = scroll.position.minScrollExtent;
+      scroll.jumpTo(edge);
+      await tester.pumpAndSettle();
+      expect(chat.active!.windowEnd, 54);
+      expect(scroll.offset, closeTo(edge, 1));
+      expect(
+        bounds.contains(tester.getCenter(find.byKey(const ValueKey('msg-24')))),
+        isTrue,
+      );
+      await tester.tap(find.byTooltip('回到最新消息'));
+      await tester.pumpAndSettle();
+      expect(chat.active!.hasNewer, isFalse);
+      expect(
+        bounds.contains(tester.getCenter(find.byKey(const ValueKey('msg-88')))),
+        isTrue,
+      );
+      expect(find.text('有人@我'), findsOneWidget);
+      chat.stop();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets('private cached file list locates its original message', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('tr-private-files-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final cache = _GalleryCache(File('${root.path}/notes.txt'), Uint8List(0));
+    final chat = await workspace(tester, const Size(390, 790), cache: cache);
+    final api = chat.repo.api as PreviewApi;
+    final item = Message(
+      'private-file',
+      '2',
+      '2',
+      'c2',
+      '',
+      DateTime.now(),
+      2,
+      file: const Attachment('cached', 'notes.txt', 3, 'text/plain'),
+    );
+    api.messages['2']!.add(item);
+    api.rows[1].addAll({'latestSeq': '2', 'lastMessage': item.toJson()});
+    await chat.sync(full: true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('林夏').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('私聊文件'));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('notes.txt'));
+    await tester.pumpAndSettle();
+    expect(find.text('转发'), findsOneWidget);
+    await tester.tap(find.text('定位到消息'));
+    await tester.pumpAndSettle();
+    expect(find.byType(GroupFiles), findsNothing);
+    expect(
+      find.byKey(const ValueKey('private-file')).hitTestable(),
+      findsOneWidget,
+    );
+    chat.stop();
+  });
+
+  testWidgets(
+    'gallery locates the current photo after paging, including through the file grid',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 790));
+      final api = chat.repo.api as PreviewApi;
+      final rows = api.messages['1']!;
+      for (var seq = 8; seq <= 10; seq++) {
+        final photo = Attachment(
+          'img$seq',
+          'photo$seq.jpg',
+          6 * 1024 * 1024,
+          'image/jpeg',
+        );
+        rows.add(
+          Message(
+            'msg-$seq',
+            '1',
+            '2',
+            'c$seq',
+            '',
+            DateTime.now(),
+            seq,
+            file: photo,
+          ),
+        );
+      }
+      api.rows.first.addAll(
+        summary(membership: 'm1', latest: rows.length, last: rows.last),
+      );
+      await chat.sync(full: true);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('img10')));
+      await tester.pumpAndSettle();
+      final viewer = tester.widget<PageView>(
+        find.descendant(
+          of: find.byType(ImageGallery),
+          matching: find.byType(PageView),
+        ),
+      );
+      viewer.controller!.jumpToPage(1);
+      await tester.pumpAndSettle();
+      Future<void> locate(String id) async {
+        await tester.tap(find.byTooltip('定位到消息'));
+        await tester.pump();
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(find.byType(ImageGallery), findsNothing);
+        expect(find.byType(GroupFiles), findsNothing);
+        expect(find.byKey(ValueKey('mention-$id')), findsOneWidget);
+        expect(find.byKey(ValueKey(id)).hitTestable(), findsOneWidget);
+        await tester.pumpAndSettle();
+      }
+
+      await locate('msg-9');
+      await tester.tap(find.byKey(const ValueKey('img9')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('图片网格'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('msg-8')));
+      await tester.pumpAndSettle();
+      await locate('msg-8');
+      chat.stop();
+    },
+  );
+
+  testWidgets(
     'chat gallery keeps the current message while older photos load',
     (tester) async {
       final chat = await workspace(tester, const Size(480, 760));
@@ -1308,6 +1778,7 @@ void main() {
         media.last.id,
         media.last.file!,
         showGrid: (_) {},
+        locate: (_, _, _) {},
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
@@ -1355,10 +1826,14 @@ void main() {
           home: ImageGallery(
             chat,
             t,
-            [for (var n = 1; n <= 3; n++) (messageId: 'p$n', file: file(n))],
+            [
+              for (var n = 1; n <= 3; n++)
+                (messageId: 'p$n', file: file(n), seq: n),
+            ],
             initialIndex: 0,
             fromFiles: true,
             showGrid: (_) {},
+            locate: (_, _, _) {},
             nextFiles: () async => switch (++page) {
               1 => [item(3), item(4)],
               2 => [],
@@ -1435,11 +1910,16 @@ void main() {
           t,
           [
             for (final id in ['1-1', '1-2', '1-3'])
-              (messageId: id, file: Attachment(id, '$id.jpg', 3, 'image/jpeg')),
+              (
+                messageId: id,
+                file: Attachment(id, '$id.jpg', 3, 'image/jpeg'),
+                seq: int.parse(id.split('-').last),
+              ),
           ],
           initialIndex: 1,
           fromFiles: true,
           showGrid: (_) {},
+          locate: (_, _, _) {},
         ),
       ),
     );
@@ -1511,6 +1991,98 @@ void main() {
       expect(t.draft, '保留草稿');
       chat.stop();
     },
+  );
+
+  testWidgets(
+    'Windows image bubble exposes copy image in its right click menu',
+    (tester) async {
+      final chat = await workspace(tester, const Size(1040, 800));
+      final api = chat.repo.api as PreviewApi;
+      final rows = api.messages['1']!;
+      const image = Attachment('copy-photo', 'photo.jpg', 12345, 'image/jpeg');
+      rows.add(
+        Message(
+          'copy-row',
+          '1',
+          '2',
+          'c8',
+          '',
+          DateTime.now(),
+          rows.length + 1,
+          file: image,
+        ),
+      );
+      api.rows.first.addAll(
+        summary(membership: 'm1', latest: rows.length, last: rows.last),
+      );
+      await chat.sync(full: true);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('copy-photo')),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('复制图片'), findsOneWidget);
+      expect(find.text('复制'), findsNothing);
+      expect(find.byType(ImageGallery), findsNothing);
+      chat.stop();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'Windows copies the cached image or the thumbnail without fetching originals',
+    (tester) async {
+      final photo = File('tool/media/flutter_assets/preview/gecko-320-213.jpg');
+      final cache = _GalleryCache(
+        photo,
+        (await tester.runAsync(photo.readAsBytes))!,
+      );
+      final repo = ChatRepository(
+        PreviewApi(),
+        me,
+        Outbox(MemoryStore(), 'copy'),
+        cache: cache,
+      );
+      final room = Timeline(Conversation.fromJson(summary()));
+      repo.rooms[room.room.id] = room;
+      final chat = ChatController(repo, () {});
+      addTearDown(chat.dispose);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(DesktopWindow.channel, null),
+      );
+      final copied = <List>[];
+      messenger.setMockMethodCallHandler(DesktopWindow.channel, (call) async {
+        expect(call.method, 'copyImage');
+        copied.add(call.arguments as List);
+        return null;
+      });
+      cache.missingThumbs.add('cached');
+      for (final id in ['cached', 'uncached']) {
+        final message = Message(
+          'm',
+          room.room.id,
+          '2',
+          'c',
+          '',
+          DateTime.now(),
+          1,
+          file: Attachment(id, 'photo.jpg', 8000000, 'image/jpeg'),
+        );
+        await tester.runAsync(() => copyWindowsImage(chat, room, message));
+        expect(copied.last[0].take(4), [137, 80, 78, 71]);
+        expect(copied.last.sublist(1, 3), [320, 213]);
+        expect(copied.last[3].length, 320 * 213 * 4);
+        expect(chat.notice, id == 'cached' ? '已复制原图' : '已复制缩略图');
+      }
+      expect(copied, hasLength(2));
+      expect(cache.requested, isEmpty);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   testWidgets(
@@ -2273,9 +2845,9 @@ void main() {
       await hover(id, false);
       expect(find.byTooltip('选择文件'), findsNothing);
       expect(find.byTooltip('发送'), findsOneWidget);
-      expect(find.text('松开发送给「设计小组」'), findsOneWidget);
+      expect(find.text('松开预览发给「设计小组」的附件'), findsOneWidget);
       await hover(id, true);
-      expect(find.text('图片将按原图发送'), findsOneWidget);
+      expect(find.text('已预选原图上传'), findsOneWidget);
       await hover(id, null);
       expect(find.byType(FileDropOverlay), findsNothing);
       await tester.tap(find.byTooltip('群聊信息'));
@@ -2298,7 +2870,7 @@ void main() {
       await hover(id, false);
       expect(find.byType(FileDropOverlay), findsNothing);
       await hover(bounds!.last, false);
-      expect(find.text('松开发送给「林夏」'), findsOneWidget);
+      expect(find.text('松开预览发给「林夏」的附件'), findsOneWidget);
       await hover(bounds!.last, null);
       await tester.tap(find.byTooltip('收起侧栏'));
       await tester.pumpAndSettle();
@@ -2332,12 +2904,14 @@ void main() {
       expect(find.text('相片.jpg'), findsOneWidget);
       expect(find.text('会议记录.pdf'), findsOneWidget);
       expect(find.text('确认发送（2）'), findsOneWidget);
+      expect(tester.widget<Switch>(originalUploadSwitch()).value, isFalse);
       await tester.tap(find.text('原图上传'));
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
-        isTrue,
-      );
+      expect(tester.widget<Switch>(originalUploadSwitch()).value, isTrue);
+      expect(find.text('保留原始格式和画质'), findsOneWidget);
+      await tester.tap(originalUploadSwitch());
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(originalUploadSwitch()).value, isFalse);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect((chat.repo.api as PreviewApi).posted, isEmpty);
@@ -2359,7 +2933,7 @@ void main() {
   );
 
   testWidgets(
-    'Windows Ctrl+V sends copied images only and preserves ordinary text paste',
+    'Windows paste confirms mixed files, original images and screenshots without losing text',
     (tester) async {
       final chat = await workspace(tester, const Size(650, 760));
       await tester.tap(find.text('设计小组'));
@@ -2374,7 +2948,7 @@ void main() {
       final photo = File('tool/media/flutter_assets/preview/gecko-320-213.jpg');
       final files = [
         photo.copySync('${root.path}/一.jpg').path,
-        (File('${root.path}/不要发.txt')..writeAsStringSync('不要发')).path,
+        (File('${root.path}/文档.txt')..writeAsStringSync('文档')).path,
         photo.copySync('${root.path}/二.JPG').path,
       ];
       Object? images;
@@ -2413,17 +2987,38 @@ void main() {
       final first = chat.active!.messages.length;
       images = files;
       await paste();
+      await waitForConfirmation(tester, 3);
+      expect(find.text('文档.txt'), findsOneWidget);
+      expect(api.posted, isEmpty);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(api.posted, isEmpty);
+      images = [files.first, files.last];
+      await tester.tap(find.byType(TextField));
+      await paste();
+      await waitForConfirmation(tester, 2);
+      expect(
+        find.descendant(of: find.byType(Dialog), matching: find.byType(Image)),
+        findsNWidgets(2),
+      );
+      await tester.tap(find.text('原图上传'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认发送（2）'));
       for (var i = 0; i < 200 && api.posted.length < 2; i++) {
         await tester.pump();
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 15)),
         );
       }
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
       expect(chat.active!.messages.skip(first).map((m) => m.file!.name), [
-        '一.webp',
-        '二.webp',
+        '一.jpg',
+        '二.JPG',
       ]);
+      for (final message in chat.active!.messages.skip(first)) {
+        final uploaded = api.files.paths[message.file!.id]!;
+        expect(uploaded.readAsBytesSync(), photo.readAsBytesSync());
+      }
       expect(chat.active!.draft, '草稿文字');
       expect(find.text('发送附件'), findsNothing);
       images = File('android/app/src/main/res/mipmap-mdpi/ic_launcher.png')
@@ -2435,6 +3030,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('粘贴'));
+      await waitForConfirmation(tester, 1);
+      await tester.tap(find.text('确认发送（1）'));
       for (var i = 0; i < 200 && api.posted.length < 3; i++) {
         await tester.pump();
         await tester.runAsync(
@@ -2479,7 +3076,7 @@ void main() {
       );
       await tester.runAsync(() async {
         await expectLater(
-          pasteWindowsImages((paths) async {
+          pasteWindowsFiles((paths) async {
             expect(await File(paths.single).readAsBytes(), bytes);
             throw StateError('send failed');
           }),
@@ -2517,22 +3114,25 @@ void main() {
       ];
       final api = chat.repo.api as PreviewApi;
       final first = chat.active!.messages.length;
-      await tester.runAsync(() async {
-        final resp = await messenger.handlePlatformMessage(
-          channel.name,
-          channel.codec.encodeMethodCall(
-            MethodCall('drop', [
-              target,
-              false,
-              [files.first.path, root.path, files.last.path],
-            ]),
-          ),
-          null,
-        );
-        channel.codec.decodeEnvelope(resp!);
-      });
+      final image = File('tool/media/flutter_assets/preview/gecko-320-213.jpg');
+      final response = messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          MethodCall('drop', [
+            target,
+            true,
+            [files.first.path, image.path, root.path, files.last.path],
+          ]),
+        ),
+        null,
+      );
+      await waitForConfirmation(tester, 3);
+      expect(api.posted, isEmpty);
+      expect(tester.widget<Switch>(originalUploadSwitch()).value, isTrue);
+      expect(find.text('gecko-320-213.jpg'), findsOneWidget);
+      await tester.tap(find.text('确认发送（3）'));
       // Each send awaits a real file copy and a fake-clock outbox write.
-      for (var i = 0; i < 100 && api.posted.length < 2; i++) {
+      for (var i = 0; i < 200 && api.posted.length < 3; i++) {
         await tester.pump();
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -2541,15 +3141,194 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(chat.active!.messages.skip(first).map((m) => m.file!.name), [
         '一 份.txt',
+        'gecko-320-213.jpg',
         'two.txt',
       ]);
       expect(chat.active!.draft, '保留草稿');
       expect(find.text('暂不支持发送文件夹，请选择文件'), findsOneWidget);
       expect(files.first.readAsStringSync(), '一 份.txt');
       expect(files.last.readAsStringSync(), 'two.txt');
+      channel.codec.decodeEnvelope((await response)!);
       chat.stop();
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'sending consecutive messages keeps the same row height on acknowledgement',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 780));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      final t = chat.active!;
+      final now = DateTime.now();
+      for (final seq in [8, 9]) {
+        final id = 'message-$seq';
+        final client = 'client-$seq';
+        t.pending.add(Outgoing('1', t.room.membership, client, '内容', now));
+        tester.element(find.byType(ChatView)).markNeedsBuild();
+        await tester.pumpAndSettle();
+        final before = tester.getRect(find.byKey(ValueKey(client)));
+        t.pending.clear();
+        t.merge([Message(id, '1', me.id, client, '内容', now, seq)]);
+        tester.element(find.byType(ChatView)).markNeedsBuild();
+        await tester.pumpAndSettle();
+        expect(tester.getRect(find.byKey(ValueKey(id))), before);
+      }
+      chat.stop();
+    },
+  );
+
+  for (final keyboardHeight in [252.0, 402.0]) {
+    testWidgets(
+      'emoji first animates once to a $keyboardHeight keyboard then reuses its height',
+      (tester) async {
+        final chat = await workspace(tester, const Size(390, 780));
+        const safe = 24.0;
+        Future<void> metrics(double height) async {
+          tester.view.viewPadding = const FakeViewPadding(bottom: safe);
+          tester.view.padding = FakeViewPadding(bottom: height == 0 ? safe : 0);
+          tester.view.viewInsets = FakeViewPadding(bottom: height);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+
+        await metrics(0);
+        await tester.tap(find.text('设计小组'));
+        await tester.pumpAndSettle();
+        final field = find.byType(TextField);
+        double bottom() => tester.getBottomLeft(field).dy;
+        final target = bottom() - (keyboardHeight - safe);
+        await tester.tap(find.byTooltip('表情包'));
+        await tester.pumpAndSettle();
+        final start = bottom();
+        expect((target - start).abs(), greaterThan(20));
+        await tester.tap(find.byTooltip('切换到键盘'));
+        await tester.pump();
+        expect(bottom(), closeTo(start, .1));
+
+        // Each intermediate position must move towards the keyboard, never
+        // drop below it and bounce back, even when only a few insets arrive.
+        final positions = <double>[start];
+        for (final height in [60.0, 157.0, keyboardHeight]) {
+          await metrics(height);
+          positions.add(bottom());
+        }
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          positions.add(bottom());
+        }
+        final progress = positions.map((y) => (y - start) / (target - start));
+        expect(progress, orderedEquals(progress.toList()..sort()));
+        expect(
+          progress.where((v) => v > .01 && v < .99).length,
+          greaterThan(2),
+        );
+        expect(bottom(), closeTo(target, .1));
+        expect(find.byTooltip('收藏'), findsNothing);
+
+        await tester.tap(find.byTooltip('表情包'));
+        await tester.pump();
+        for (final height in [120.0, 0.0]) {
+          await metrics(height);
+          expect(bottom(), closeTo(target, .1));
+        }
+        await tester.pumpAndSettle();
+        expect(bottom(), closeTo(target, .1));
+        await tester.tap(find.byTooltip('切换到键盘'));
+        await tester.pump();
+        await metrics(keyboardHeight);
+        await tester.pumpAndSettle();
+        expect(bottom(), closeTo(target, .1));
+        expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+        chat.stop();
+      },
+      variant: TargetPlatformVariant(<TargetPlatform>{
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+  }
+
+  testWidgets(
+    'IME and emoji share the same space and sending keeps focus',
+    (tester) async {
+      final chat = await workspace(
+        tester,
+        const Size(390, 780),
+        dismissOnOutsideTap: true,
+      );
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      final field = find.byType(TextField);
+      final focus = tester.widget<TextField>(field).focusNode!;
+      await tester.enterText(field, '你好');
+      Future<void> keyboard(double height) async {
+        tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+        tester.view.padding = FakeViewPadding(bottom: height == 0 ? 24 : 0);
+        tester.view.viewInsets = FakeViewPadding(bottom: height);
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+
+      await keyboard(324);
+      await tester.pumpAndSettle();
+      final bottom = tester.getBottomLeft(field).dy;
+      void stable() =>
+          expect(tester.getBottomLeft(field).dy, closeTo(bottom, 1));
+      final press = await tester.startGesture(
+        tester.getCenter(find.byTooltip('发送')),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(focus.hasFocus, isTrue);
+      await press.up();
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+      stable();
+      final composer = find.byType(Composer);
+      final singleLine = tester.getRect(composer);
+      await tester.enterText(field, '第一行\n第二行\n第三行\n第四行\n第五行');
+      await tester.pumpAndSettle();
+      final draft = tester.getRect(composer);
+      expect(draft.height, greaterThan(singleLine.height));
+      await tester.tap(find.byTooltip('表情包'));
+      await tester.pump();
+      expect(tester.getRect(composer), draft);
+      for (final inset in [280.0, 175.0, 80.0, 0.0]) {
+        await keyboard(inset);
+        expect(tester.getRect(composer), draft);
+      }
+      await tester.pumpAndSettle();
+      expect(tester.getRect(composer), draft);
+      await tester.tap(find.byTooltip('切换到键盘'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 95));
+      expect(tester.getRect(composer), draft);
+      for (final inset in [52.0, 134.0, 256.0, 324.0]) {
+        await keyboard(inset);
+        expect(tester.getRect(composer), draft);
+      }
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('收藏'), findsNothing);
+      expect(tester.getRect(composer), draft);
+      await tester.tap(find.byTooltip('发送'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 32));
+      final sending = tester.getRect(composer);
+      expect(sending.bottom, closeTo(singleLine.bottom, .1));
+      expect(sending.height, greaterThan(singleLine.height));
+      expect(sending.height, lessThan(draft.height));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(composer), singleLine);
+      expect(focus.hasFocus, isTrue);
+      stable();
+      await tester.tapAt(const Offset(16, 160));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isFalse);
+      chat.stop();
+    },
+    variant: TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
   );
 
   testWidgets(
@@ -2584,6 +3363,9 @@ void main() {
       await tester.tap(find.text('😃'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('切换到键盘'));
+      await tester.pump();
+      // No software keyboard metrics are reported for a hardware keyboard.
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(tester.testTextInput.isVisible, isTrue);
       expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
@@ -2901,9 +3683,21 @@ void main() {
       await tester.tap(find.byTooltip('新建会话'));
       await tester.pumpAndSettle();
       await tester.enterText(find.widgetWithText(TextField, '对方的用户 ID'), 'abc');
-      await tester.tap(find.text('发起私聊'));
+      await tester.tap(find.text('查找用户'));
       await tester.pumpAndSettle();
       expect(find.text('请填写有效的数字用户 ID'), findsOneWidget);
+      final field = find.widgetWithText(TextField, '对方的用户 ID');
+      await tester.enterText(field, '2');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(find.text('用户 ID  2'), findsOneWidget);
+      expect(find.text('打开私聊'), findsOneWidget);
+      expect(chat.active, isNull);
+      await tester.enterText(field, '1');
+      await tester.pump();
+      expect(find.text('打开私聊'), findsNothing);
+      expect(find.text('用户 ID  2'), findsNothing);
+      expect(find.text('查找用户'), findsOneWidget);
       await tester.tap(find.text('群聊').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('从好友中选择'));
@@ -2914,6 +3708,34 @@ void main() {
       chat.stop();
     },
   );
+
+  testWidgets('finding a user only sends a request after confirmation', (
+    tester,
+  ) async {
+    final chat = await workspace(tester, const Size(390, 820));
+    final api = chat.repo.api as PreviewApi;
+    api.rows.removeWhere((r) => r['peer']?['userId'] == '2');
+    await chat.sync(full: true);
+    await tester.pumpAndSettle();
+    Future<void> search() async {
+      await tester.tap(find.byTooltip('新建会话'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, '对方的用户 ID'), '2');
+      await tester.tap(find.text('查找用户'));
+      await tester.pumpAndSettle();
+    }
+
+    await search();
+    expect(find.text('用户 ID  2'), findsOneWidget);
+    expect(chat.sentInvitations, isEmpty);
+    await tester.tap(find.text('发起私聊'));
+    await tester.pumpAndSettle();
+    expect(chat.sentInvitations.values, ['2']);
+    await search();
+    expect(find.text('已提交私聊申请，等待对方确认'), findsOneWidget);
+    expect(find.text('发起私聊'), findsNothing);
+    chat.stop();
+  });
 
   testWidgets(
     'Windows selection slides in without replacing rows and allows drag selection',

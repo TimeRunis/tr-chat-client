@@ -97,6 +97,10 @@ bool FlutterWindow::OnCreate() {
       ReadClipboardImages(hwnd, *result);
       return;
     }
+    if (method == "copyImage") {
+      WriteClipboardImage(hwnd, std::get<flutter::EncodableList>(*call.arguments()), *result);
+      return;
+    }
     if (method == "windowPreferences") {
       using flutter::EncodableValue;
       result->Success(EncodableValue(flutter::EncodableMap{

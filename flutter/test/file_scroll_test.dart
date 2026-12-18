@@ -77,7 +77,12 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: const Palette(false).theme,
-            home: GroupFiles(chat, room, initialCategory: category),
+            home: GroupFiles(
+              chat,
+              room,
+              initialCategory: category,
+              locate: (_, _, _) {},
+            ),
           ),
         );
         await tester.pumpAndSettle();

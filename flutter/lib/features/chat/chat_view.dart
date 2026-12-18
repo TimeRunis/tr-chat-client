@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -23,6 +24,7 @@ import '../../ui/controls.dart';
 import '../../ui/conversation_transition.dart';
 import '../../ui/chat_colors.dart';
 import '../../ui/composer.dart';
+import '../../ui/keyboard_panel.dart';
 import '../../ui/theme.dart';
 import '../groups/group_dialog.dart';
 import '../groups/group_files.dart';
@@ -44,6 +46,7 @@ class ChatView extends StatefulWidget {
   final Widget? leading;
   final VoidCallback? onBack;
   final bool workspaceVisible;
+  final double keyboardInset;
   const ChatView(
     this.chat,
     this.timeline, {
@@ -51,6 +54,7 @@ class ChatView extends StatefulWidget {
     this.leading,
     this.onBack,
     this.workspaceVisible = true,
+    this.keyboardInset = 0,
   });
   @override
   State<ChatView> createState() => _ChatViewState();
@@ -59,8 +63,9 @@ class ChatView extends StatefulWidget {
 enum _ComposerPanel { closed, attachments, emoji }
 
 class _ChatViewState extends State<ChatView> {
-  final _messages = MessageScroll();
-  ScrollController get scroll => _messages.controller;
+  var _messages = GlobalKey<MessageListState>();
+  final scroll = ScrollController(keepScrollOffset: false);
+  int? _anchor;
   int _dismissedThrough = 0;
   bool _jumping = false;
   String? _highlight;
@@ -90,8 +95,9 @@ class _ChatViewState extends State<ChatView> {
     if (_batchBusy || !selecting) return;
     final items = t.messages;
     final next = {..._beforeDrag};
-    for (final index in _messages.intersecting(area)) {
-      final n = items.length + t.pending.length - index - 1;
+    final list = _messages.currentState;
+    if (list == null) return;
+    for (final n in list.intersecting(area)) {
       if (n < 0 || n >= items.length) continue;
       final message = items[n];
       if (!message.recalled) next[message.id] = message;
@@ -215,69 +221,99 @@ class _ChatViewState extends State<ChatView> {
     super.dispose();
   }
 
+  void _page(bool newer) {
+    if (_jumping ||
+        t.busyOlder ||
+        t.loading ||
+        t.error != null ||
+        chat.active != t) {
+      return;
+    }
+    if (newer ? t.hasNewer : t.hasOlder) {
+      chat.load(t, older: !newer, newer: newer);
+    }
+  }
+
   void _scroll() {
     if (!scroll.hasClients) return;
     final p = scroll.position;
-    if (!_jumping &&
-        p.extentAfter < 100 &&
-        t.hasOlder &&
-        !t.busyOlder &&
-        !t.loading &&
-        t.error == null) {
-      chat.load(t, older: true);
+    if (p.extentBefore < 120 && p.pixels < 0) {
+      _page(true);
+    } else if (p.extentAfter < 120 && p.pixels > 0) {
+      _page(false);
     }
-    final above = p.pixels > 32;
+    final above = t.hasNewer || p.extentBefore > 32;
     if (above != away) setState(() => away = above);
     if (above) chat.markVisible(t, t.synced, false);
   }
 
-  Future<void> _jumpToMention(Message item) async {
+  Future<void> _locate(BuildContext source, String id, int seq) async {
+    if (!mounted || chat.active != t || _jumping) return;
+    final route = ModalRoute.of(source);
+    if (route == null || !route.isCurrent || route.isFirst) return;
+    // Files, group details and previews can be stacked above the workspace.
+    // Leave its nested chat navigator intact and wait for the exit animation.
+    Navigator.of(source, rootNavigator: true).popUntil((r) => r.isFirst);
+    await route.completed;
+    if (!mounted || chat.active != t) return;
+    await _jumpToMessage(id, seq);
+  }
+
+  Future<void> _jumpToMessage(String id, int seq, {Message? mention}) async {
     if (_jumping) return;
-    setState(() => _jumping = true);
-    final duration = context.motion * .52;
+    setState(() {
+      _jumping = true;
+      _highlight = null;
+    });
     bool valid() =>
         mounted &&
         chat.active == t &&
-        t.mentions.contains(item) &&
-        item.seq > _dismissedThrough;
-    int index() {
-      if (!valid()) return -1;
-      final items = t.messages;
-      final i = items.indexWhere((m) => m.id == item.id);
-      return i < 0 ? -1 : items.length + t.pending.length - i - 1;
-    }
-
+        chat.repo.owns(t) &&
+        (mention == null ||
+            (t.mentions.contains(mention) && seq > _dismissedThrough));
     try {
-      while (valid() && t.hasOlder && index() < 0) {
-        final before = t.showingLocal ? t.localOldest : t.oldest;
-        if (before == null || before <= item.seq) break;
-        await chat.load(t, older: true);
-        if (!valid() ||
-            t.error != null ||
-            before == (t.showingLocal ? t.localOldest : t.oldest)) {
-          break;
-        }
-      }
-      if (!valid()) return;
-      final found = await _messages.reveal(index, duration: duration);
-      if (!valid()) return;
-      if (!mounted) return;
+      final found = await chat.locate(t, id, seq, current: valid);
+      if (!mounted || !valid()) return;
       if (!found) {
+        final reason = t.isRecalled(id)
+            ? '消息已撤回'
+            : chat.localOnly || t.room.readOnly
+            ? '本机没有这条消息的记录'
+            : '暂时无法定位这条消息';
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('暂时无法定位这条消息')));
+            .showSnackBar(SnackBar(content: Text(reason)));
         return;
       }
       setState(() {
-        _highlight = item.id;
-        _dismissedThrough = item.seq;
+        _messages = GlobalKey<MessageListState>();
+        away = t.hasNewer || seq != t.displayedNewest || t.pending.isNotEmpty;
+        // Keep the live edge pinned when the requested message is the last.
+        _anchor = away ? seq : null;
+        _highlight = id;
+        if (mention != null) _dismissedThrough = seq;
       });
+    } on ChatError catch (e) {
+      if (mounted && valid()) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
     } finally {
       if (mounted) setState(() => _jumping = false);
     }
   }
 
   void _bottom() {
-    if (scroll.hasClients) {
+    if (_anchor != null) {
+      setState(() {
+        t.showLatest();
+        _anchor = null;
+        _highlight = null;
+        away = false;
+        _messages = GlobalKey<MessageListState>();
+      });
+      return;
+    }
+    if (scroll.hasClients && scroll.offset != 0) {
       if (context.motion == Duration.zero) {
         scroll.jumpTo(0);
         return;
@@ -306,36 +342,26 @@ class _ChatViewState extends State<ChatView> {
       UserDetails.show(source, chat, p);
 
   Widget _composerPanel() {
-    final height =
-        MediaQuery.sizeOf(context).height -
-        MediaQuery.viewInsetsOf(context).bottom;
-    final contents = !tray || chat.localOnly
-        ? const SizedBox(width: double.infinity)
-        : Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: emojiOpen
-                ? SizedBox(
-                    height: (height * .40).clamp(98.0, 312.0),
-                    child: StickerPanel(
-                      store: chat.stickers,
-                      autoplay: chat.performance.autoplay,
-                      insert: _insertEmoji,
-                      backspace: () => _insertEmoji(''),
-                      send: (sticker) {
-                        if (!_acceptsFiles) return;
-                        chat.sendSticker(t, sticker);
-                        _bottom();
-                      },
-                      inform: chat.inform,
-                    ),
-                  )
-                : AttachmentTray(media: _media, file: _attach),
-          );
-    if (context.motion == Duration.zero) return contents;
-    return AnimatedSize(
-      duration: context.feedbackTime,
-      curve: Curves.easeOutCubic,
-      child: contents,
+    if (chat.localOnly) return const SizedBox.shrink();
+    return KeyboardPanel(
+      keyboardInset: widget.keyboardInset,
+      inputFocused: focus.hasFocus,
+      showEmoji: emojiOpen,
+      attachments: panel == _ComposerPanel.attachments
+          ? AttachmentTray(media: _media, file: _attach)
+          : null,
+      emoji: StickerPanel(
+        store: chat.stickers,
+        autoplay: chat.performance.autoplay,
+        insert: _insertEmoji,
+        backspace: () => _insertEmoji(''),
+        send: (sticker) {
+          if (!_acceptsFiles) return;
+          chat.sendSticker(t, sticker);
+          _bottom();
+        },
+        inform: chat.inform,
+      ),
     );
   }
 
@@ -361,7 +387,6 @@ class _ChatViewState extends State<ChatView> {
 
   void _toggleEmoji() {
     if (emojiOpen) {
-      _closeTray();
       draft.selection = _selection;
       focus.requestFocus();
     } else {
@@ -394,11 +419,7 @@ class _ChatViewState extends State<ChatView> {
     try {
       final paths = await LocalFiles.chooseFiles();
       if (paths.isEmpty || !mounted || !current()) return;
-      final original = await showPanel<bool>(
-        context: context,
-        builder: (_) => AttachmentConfirmation(recipient.room.title, paths),
-      );
-      if (original != null && current()) await _drop(paths, original);
+      await _confirmFiles(paths, false, fromPicker: true);
     } catch (_) {
       if (!mounted || !current()) return;
       ScaffoldMessenger.of(context)
@@ -414,41 +435,75 @@ class _ChatViewState extends State<ChatView> {
       ModalRoute.isCurrentOf(context) == true &&
       (_entrance?.isCompleted ?? true);
 
-  Future<bool> _pasteImages() async {
+  Future<bool> _pasteFiles() async {
     if (!_acceptsFiles) return true;
     final recipient = t;
     try {
-      return await pasteWindowsImages((paths) async {
+      return await pasteWindowsFiles((paths) async {
         if (mounted && t == recipient && _acceptsFiles) {
-          await _drop(paths, false);
+          await _confirmFiles(paths, false);
         }
       });
     } catch (_) {
       if (mounted && t == recipient && _acceptsFiles) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('无法读取剪贴板图片，请重试或拖入图片')));
+            .showSnackBar(const SnackBar(content: Text('无法读取剪贴板附件，请重试或拖入文件')));
       }
       return true;
     }
   }
 
-  Future<void> _drop(List<String> paths, bool original) async {
+  bool _confirmingFiles = false;
+  Future<void> _confirmFiles(
+    List<String> paths,
+    bool initialOriginal, {
+    bool fromPicker = false,
+  }) async {
+    if (_confirmingFiles || paths.isEmpty) return;
     final recipient = t;
     final controller = chat;
     bool current() =>
         mounted &&
+        t == recipient &&
         controller.active == recipient &&
         controller.canSend(recipient);
-    if (await sendPaths(
-          context,
-          controller,
-          recipient,
-          paths,
-          original,
-          current: current,
-        ) &&
-        current()) {
-      _bottom();
+    _confirmingFiles = true;
+    try {
+      final folders = fromPicker
+          ? null
+          : await Future.wait(paths.map(FileSystemEntity.isDirectory));
+      final files = [
+        for (var i = 0; i < paths.length; i++)
+          if (folders == null || !folders[i]) paths[i],
+      ];
+      if (!mounted || !current() || !_acceptsFiles) return;
+      if (files.length != paths.length) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('暂不支持发送文件夹，请选择文件')));
+      }
+      if (files.isEmpty) return;
+      final original = await showPanel<bool>(
+        context: context,
+        builder: (_) => AttachmentConfirmation(
+          recipient.room.title,
+          files,
+          initialOriginal: initialOriginal,
+        ),
+      );
+      if (original == null || !mounted || !current()) return;
+      if (await sendPaths(
+            context,
+            controller,
+            recipient,
+            files,
+            original,
+            current: current,
+          ) &&
+          current()) {
+        _bottom();
+      }
+    } finally {
+      _confirmingFiles = false;
     }
   }
 
@@ -505,12 +560,9 @@ class _ChatViewState extends State<ChatView> {
                 ),
               if (image)
                 StatefulBuilder(
-                  builder: (_, update) => CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('原图上传'),
-                    subtitle: const Text('默认压缩为 WebP'),
-                    value: original,
-                    onChanged: (v) => update(() => original = v!),
+                  builder: (_, update) => OriginalUploadRow(
+                    original,
+                    (v) => update(() => original = v),
                   ),
                 ),
               const SizedBox(height: 20),
@@ -549,10 +601,19 @@ class _ChatViewState extends State<ChatView> {
   Future<void> _group(BuildContext source) async {
     final result = await showPanel<Person>(
       context: source,
-      builder: (_) => GroupDialog(chat, t),
+      builder: (_) => GroupDialog(chat, t, openFiles: _openFiles),
     );
     if (!mounted || result == null || chat.active != t) return;
     _mention(result);
+  }
+
+  void _openFiles([FileCategory category = FileCategory.all]) {
+    Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            GroupFiles(chat, t, initialCategory: category, locate: _locate),
+      ),
+    );
   }
 
   void _mention(Person person, {TextRange? replace}) {
@@ -615,6 +676,7 @@ class _ChatViewState extends State<ChatView> {
     final chat = widget.chat;
     final t = widget.timeline;
     if (!t.initialized &&
+        !t.hasNewer &&
         !t.showingLocal &&
         t.pending.isEmpty &&
         t.error == null) {
@@ -625,7 +687,7 @@ class _ChatViewState extends State<ChatView> {
       chat.me.name,
       t.room.group ? t.members.map((p) => p.name) : [t.room.title],
     );
-    final count = items.length + t.pending.length;
+    final count = items.length + (t.hasNewer ? 0 : t.pending.length);
     if (count == 0) {
       return EmptyView(
         !chat.canSend(t) ? '本机暂无聊天记录' : '还没有消息',
@@ -633,45 +695,48 @@ class _ChatViewState extends State<ChatView> {
         hint: !chat.canSend(t) ? null : '发一条消息，开始聊天',
       );
     }
-    return CustomScrollView(
+    final anchor = _anchor == null
+        ? -1
+        : items.indexWhere((m) => m.seq == _anchor);
+    if (anchor < 0 && t.hasOlder) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            scroll.hasClients &&
+            scroll.position.extentAfter < 160 &&
+            _anchor == null) {
+          _page(false);
+        }
+      });
+    }
+    final list = MessageList(
+      key: _messages,
       controller: scroll,
-      reverse: true,
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.only(top: 10, bottom: 20),
-          sliver: SliverList.builder(
-            key: _messages.rows,
-            itemCount: count + (t.hasOlder ? 1 : 0),
-            itemBuilder: (context, index) {
-              final n = count - index - 1;
-              if (n < 0) {
-                if (!t.busyOlder && !t.loading && t.error == null) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted &&
-                        chat.active == t &&
-                        scroll.hasClients &&
-                        scroll.position.extentAfter < 160 &&
-                        t.hasOlder &&
-                        !_jumping &&
-                        !t.loading &&
-                        !t.busyOlder &&
-                        t.error == null) {
-                      chat.load(t, older: true);
-                    }
-                  });
-                }
-                return t.busyOlder
-                    ? const Center(child: Busy())
-                    : const SizedBox(height: 1);
-              }
-              return Padding(
-                padding: const EdgeInsets.all(4),
-                child: _message(context, items, n, mentions),
-              );
-            },
-          ),
-        ),
-      ],
+      count: count,
+      anchorIndex: anchor < 0 ? null : anchor,
+      older: t.busyOlder && t.retryOlder ? const Center(child: Busy()) : null,
+      newer: t.busyOlder && t.retryNewer ? const Center(child: Busy()) : null,
+      itemBuilder: (context, n) => Padding(
+        padding: const EdgeInsets.all(4),
+        child: _message(context, items, n, mentions),
+      ),
+    );
+    if (anchor < 0) return list;
+    // A cache hit can consist of a single row. Even when there is not
+    // enough content to scroll, a drag or wheel tick should page that way.
+    return Listener(
+      onPointerSignal: (event) {
+        if (event is! PointerScrollEvent || !scroll.hasClients) return;
+        final p = scroll.position;
+        if (event.scrollDelta.dy > 0 && p.extentBefore == 0) _page(true);
+        if (event.scrollDelta.dy < 0 && p.extentAfter == 0) _page(false);
+      },
+      child: NotificationListener<OverscrollNotification>(
+        onNotification: (event) {
+          if (event.depth == 0) _page(event.overscroll < 0);
+          return false;
+        },
+        child: list,
+      ),
     );
   }
 
@@ -682,7 +747,12 @@ class _ChatViewState extends State<ChatView> {
     Mentions mentions,
   ) {
     if (n >= items.length) {
-      final item = t.pending[n - items.length];
+      final position = n - items.length;
+      final item = t.pending[position];
+      final previous = position > 0 ? t.pending[position - 1] : null;
+      final last = items.lastOrNull;
+      final time = previous?.time ?? last?.time;
+      final day = time == null || !DateUtils.isSameDay(time, item.time);
       return MessageRow(
         key: ValueKey(item.clientId),
         mentions: mentions,
@@ -691,6 +761,12 @@ class _ChatViewState extends State<ChatView> {
         text: item.pendingText,
         name: chat.me.name,
         time: item.time,
+        showDay: day,
+        showName:
+            day ||
+            (previous == null &&
+                (last!.recalled || last.sender != chat.me.id)) ||
+            item.time.difference(time).inMinutes > 5,
         file: item.serverForward ? item.forward?.file : null,
         pending: item,
         cancel: () => chat.cancelUpload(item),
@@ -742,14 +818,8 @@ class _ChatViewState extends State<ChatView> {
         t,
         m.id,
         m.file!,
-        showGrid: (gallery) {
-          Navigator.of(gallery).push(
-            MaterialPageRoute<void>(
-              builder: (_) =>
-                  GroupFiles(chat, t, initialCategory: FileCategory.image),
-            ),
-          );
-        },
+        locate: _locate,
+        showGrid: (_) => _openFiles(FileCategory.image),
       ),
       mentions: mentions,
       avatar: m.sender == chat.me.id
@@ -822,6 +892,10 @@ class _ChatViewState extends State<ChatView> {
         seq,
         visible &&
             !away &&
+            (_anchor == null ||
+                (scroll.hasClients && scroll.position.extentBefore <= 32)) &&
+            !_jumping &&
+            !t.hasNewer &&
             !t.loading &&
             t.initialized &&
             t.oldest != null &&
@@ -878,16 +952,12 @@ class _ChatViewState extends State<ChatView> {
                     style: ui.title,
                   ),
                 ),
-                if ((chat.localOnly || room.readOnly) &&
+                if ((!room.group || chat.localOnly || room.readOnly) &&
                     chat.repo.cache != null)
                   ToolButton(
                     LucideIcons.folderOpen,
-                    '已缓存文件',
-                    () => Navigator.of(context, rootNavigator: true).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => GroupFiles(chat, t),
-                      ),
-                    ),
+                    chat.localOnly || room.readOnly ? '已缓存文件' : '私聊文件',
+                    _openFiles,
                   ),
                 if (room.group) ...[
                   if (t.members.isNotEmpty)
@@ -914,7 +984,11 @@ class _ChatViewState extends State<ChatView> {
           if (chat.error != null)
             ErrorLine(chat.error!, retry: () => chat.sync(full: true)),
           if (t.error != null)
-            ErrorLine(t.error!, retry: () => chat.load(t, older: t.retryOlder)),
+            ErrorLine(
+              t.error!,
+              retry: () =>
+                  chat.load(t, older: t.retryOlder, newer: t.retryNewer),
+            ),
           Expanded(
             child: ConversationBody(
               child: ColoredBox(
@@ -961,8 +1035,10 @@ class _ChatViewState extends State<ChatView> {
                                         jump:
                                             _jumping || t.loading || t.busyOlder
                                             ? null
-                                            : () => _jumpToMention(
-                                                reminders.first,
+                                            : () => _jumpToMessage(
+                                                reminders.first.id,
+                                                reminders.first.seq,
+                                                mention: reminders.first,
                                               ),
                                         close: () => setState(
                                           () => _dismissedThrough =
@@ -1034,8 +1110,8 @@ class _ChatViewState extends State<ChatView> {
                                           attach: windows
                                               ? _chooseFiles
                                               : _toggleTray,
-                                          pasteImages: windows
-                                              ? _pasteImages
+                                          pasteFiles: windows
+                                              ? _pasteFiles
                                               : null,
                                           expanded:
                                               panel ==
@@ -1106,7 +1182,7 @@ class _ChatViewState extends State<ChatView> {
     return WindowsFileDrop(
       recipient: room.title,
       enabled: _acceptsFiles,
-      onDrop: _drop,
+      onDrop: _confirmFiles,
       child: content,
     );
   }

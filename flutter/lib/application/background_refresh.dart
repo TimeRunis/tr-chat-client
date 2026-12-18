@@ -45,13 +45,15 @@ Future<bool> refreshMessages(
     final rows = await api.list(progress: true);
     final ids = <String>[];
     final next = <String, int>{};
+    final unread = <String, int>{};
     for (final row in rows) {
       final String membership = row['membershipId'];
       final seq = int.parse(row['latestSeq']);
       next[membership] = seq;
-      if (progress[membership] != null &&
-          seq > progress[membership] &&
-          int.parse(row['unreadCount']) > 0) {
+      final count = int.parse(row['unreadCount']);
+      if (row['readOnly'] == true || count <= 0) continue;
+      unread[membership] = count;
+      if (progress[membership] != null && seq > progress[membership]) {
         ids.add(row['conversationId']);
       }
     }
@@ -76,7 +78,15 @@ Future<bool> refreshMessages(
         next[room.membership] = m.seq;
       }
     }
-    if (await store.read(key) == previous) {
+    if (await store.read(key) == previous &&
+        await store.read(sessionKey) == raw &&
+        await store.read(settingsKey) == saved) {
+      // A receipt from another device can change the count without a new message.
+      try {
+        await device.badge(unread);
+      } on Exception {
+        // Badge permission is independent of alerts.
+      }
       await store.write(key, jsonEncode(next));
     }
     return true;

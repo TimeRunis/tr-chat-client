@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../application/chat_controller.dart';
+import '../../application/windows_clipboard.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
@@ -14,6 +15,7 @@ import 'forward_message.dart';
 
 enum _Action {
   copy('复制', LucideIcons.copy),
+  copyImage('复制图片', LucideIcons.copy),
   forward('转发', LucideIcons.forward),
   sticker('添加到表情', LucideIcons.smilePlus),
   select('多选', LucideIcons.listChecks),
@@ -32,8 +34,11 @@ class MessageActions {
   final Timeline timeline;
   final Message message;
 
-  List<_Action> get _actions => [
+  List<_Action> _actions(BuildContext context) => [
     if (message.file == null) _Action.copy,
+    if (message.file?.image == true &&
+        Theme.of(context).platform == TargetPlatform.windows)
+      _Action.copyImage,
     if (chat.forwardError(timeline, message) == null) _Action.forward,
     if (message.file?.image == true &&
         !chat.localOnly &&
@@ -54,7 +59,7 @@ class MessageActions {
     return BubbleMenu.selection(
       state,
       actions: [
-        for (final action in _actions)
+        for (final action in _actions(context))
           if (action != _Action.copy || !selected)
             _item(action, () {
               state.hideToolbar();
@@ -75,26 +80,14 @@ class MessageActions {
   );
 
   Future<void> menu(BuildContext context, Offset position) async {
-    final options = _actions;
+    final options = _actions(context);
     if (options.isEmpty) return;
-    final overlay =
-        Overlay.of(context, rootOverlay: true).context.findRenderObject()!
-            as RenderBox;
-    final anchor = overlay.globalToLocal(position);
-    final action = await showGeneralDialog<_Action>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: '关闭消息菜单',
-      barrierColor: Colors.transparent,
-      transitionDuration: context.feedbackTime,
-      pageBuilder: (ctx, _, _) => BubbleMenu(
-        [
-          for (final option in options)
-            _item(option, () => Navigator.pop(ctx, option)),
-        ],
-        above: anchor,
-        below: anchor,
-      ),
+    final action = await showBubbleMenu<_Action>(
+      context,
+      position,
+      (choose) => [
+        for (final option in options) _item(option, () => choose(option)),
+      ],
     );
     if (context.mounted && action != null) await _run(context, action);
   }
@@ -105,6 +98,15 @@ class MessageActions {
     switch (action) {
       case _Action.copy:
         await Clipboard.setData(ClipboardData(text: current.text));
+      case _Action.copyImage:
+        if (current.file?.image != true) return;
+        try {
+          await copyWindowsImage(chat, timeline, current);
+        } catch (e) {
+          if (!chat.closed) {
+            chat.inform(e is ChatError ? e.message : '复制图片失败，请重试');
+          }
+        }
       case _Action.forward:
         await showForwardMessage(context, chat, timeline, current);
       case _Action.sticker:

@@ -15,11 +15,16 @@ import 'history_policy.dart';
 import 'friend_picker.dart';
 import 'join_group.dart';
 import 'join_requests.dart';
-import 'group_files.dart';
 import 'group_avatar.dart';
 
 class GroupDialog extends StatefulWidget {
-  const GroupDialog(this.chat, this.timeline, {super.key});
+  const GroupDialog(
+    this.chat,
+    this.timeline, {
+    super.key,
+    required this.openFiles,
+  });
+  final VoidCallback openFiles;
   final ChatController chat;
   final Timeline timeline;
   @override
@@ -281,10 +286,7 @@ class _GroupDialogState extends State<GroupDialog> {
               '群文件',
               leading: const Icon(LucideIcons.folderOpen, size: 20),
               trailing: const Icon(LucideIcons.chevronRight, size: 18),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(builder: (_) => GroupFiles(chat, t)),
-              ),
+              onTap: widget.openFiles,
             ),
             Padding(
               padding: MenuRow.inset,

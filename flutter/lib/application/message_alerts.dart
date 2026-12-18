@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show mapEquals;
+
 import '../data/chat_repository.dart';
 import '../data/device_notifications.dart';
 import '../domain/alerts.dart';
 import '../domain/models.dart';
 import '../domain/timeline.dart';
+import 'download_notifications.dart';
 
 class MessageAlerts {
   MessageAlerts(this.repo, this.device, this.changed, {bool? android})
@@ -29,11 +32,45 @@ class MessageAlerts {
   String? warning;
   MessageAlert? banner;
   String? _open;
+  DownloadNotifications? _downloads;
+  String get _downloadsTarget => jsonEncode([account, 'downloads']);
+
+  bool takeDownloadsOpen() {
+    if (_open != _downloadsTarget) return false;
+    _open = null;
+    return true;
+  }
+
   bool _authorized = false, _background = false;
   // Background sockets run independently of notification permissions.
   bool get canRun => settings.keepConnected && !Platform.isIOS;
   final _latest = <String, int>{};
   final _displayed = <String, String>{};
+  Map<String, int>? _badge;
+  Future<void> _badgeWrite = Future.value();
+
+  // Use the same server unread counters as the conversation cards. A received
+  // message alone cannot tell us the count (replay, self, or another device).
+  void syncBadge({bool force = false}) {
+    if (repo.closed || _stopping != null) return;
+    if (!repo.loaded && repo.rooms.isEmpty && _authorized) return;
+    final next = <String, int>{
+      if (_authorized && settings.mode != AlertMode.off)
+        for (final t in repo.rooms.values)
+          if (!t.room.readOnly && t.room.unread > 0)
+            MessageAlert.route(account, t.room): t.room.unread,
+    };
+    if (!force && mapEquals(next, _badge)) return;
+    _badge = next;
+    _badgeWrite = _badgeWrite.then((_) async {
+      if (repo.closed || _badge != next || _stopping != null) return;
+      try {
+        await device.badge(next);
+      } on Exception {
+        if (_badge == next) _badge = null;
+      }
+    });
+  }
 
   void open(String target) {
     if (repo.closed) return;
@@ -67,9 +104,17 @@ class MessageAlerts {
     } catch (_) {
       warning = '无法启用系统通知，应用运行时会继续尝试连接';
     }
+    final queue = repo.cache?.downloads;
+    if (_android && queue != null && !repo.closed && _stopping == null) {
+      _downloads ??= DownloadNotifications(
+        queue,
+        (summary) => device.downloads(_downloadsTarget, summary),
+      )..start();
+    }
   }
 
   Future<void> resume() async {
+    _badge = null;
     if (_android && _needsPermission(settings)) {
       final current = settings;
       try {
@@ -147,6 +192,7 @@ class MessageAlerts {
     _authorized = authorized;
     _background = running;
     settings = next;
+    syncBadge(force: true);
     banner = null;
     _displayed.clear();
     warning = denied
@@ -208,7 +254,11 @@ class MessageAlerts {
     if (_authorized && (!foreground || settings.mode.external)) {
       unawaited(
         device
-            .show(alert, silent: settings.mode == AlertMode.silent)
+            .show(
+              alert,
+              silent: settings.mode == AlertMode.silent,
+              unread: message.seq > room.latest ? room.unread + 1 : room.unread,
+            )
             .catchError((Object _) {
               if (repo.closed) return;
               warning = '系统通知发送失败，请检查通知权限';
@@ -240,6 +290,7 @@ class MessageAlerts {
     }
     _latest.removeWhere((id, _) => !current.contains(id));
     _displayed.removeWhere((id, _) => !current.contains(id));
+    syncBadge();
   }
 
   void invalidate(Conversation room, Message message) {
@@ -268,11 +319,19 @@ class MessageAlerts {
   Future<void> stop() => _stopping ??= _stop();
   Future<void> _stop() async {
     device.onOpen = null;
+    final done = _downloads?.stop();
     try {
       if (_background) await device.background(false);
+      if (done != null) await done;
       if (_authorized) await device.clear();
     } catch (_) {
       // Closing the app cannot depend on a platform plugin responding.
+    }
+    await _badgeWrite;
+    try {
+      await device.badge(const {});
+    } on Exception {
+      // Unavailable badge APIs must not prevent notification cleanup.
     }
   }
 }

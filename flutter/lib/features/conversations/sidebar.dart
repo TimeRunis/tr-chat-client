@@ -22,6 +22,7 @@ import 'appearance_page.dart';
 import 'profile_dialog.dart';
 import '../chat/chat_avatar.dart';
 import 'cache_management.dart';
+import 'downloads_page.dart';
 
 class Sidebar extends StatelessWidget {
   const Sidebar(
@@ -29,6 +30,7 @@ class Sidebar extends StatelessWidget {
     super.key,
     required this.create,
     required this.openAccount,
+    required this.openDownloads,
     required this.collapse,
     required this.onOpen,
     required this.query,
@@ -38,6 +40,7 @@ class Sidebar extends StatelessWidget {
   final ChatController chat;
   final ValueChanged<BuildContext> create;
   final VoidCallback openAccount;
+  final Future<void> Function(BuildContext) openDownloads;
   final VoidCallback? collapse;
   final void Function(Timeline, Rect) onOpen;
   final TextEditingController query;
@@ -157,14 +160,13 @@ class Sidebar extends StatelessWidget {
                     minWidth: 38,
                     minHeight: 40,
                   ),
-                  suffixIcon: value.text.isEmpty
-                      ? null
-                      : ToolButton(
-                          LucideIcons.x,
-                          '清空搜索',
-                          query.clear,
-                          size: 16,
-                        ),
+                  suffixIconConstraints: const BoxConstraints(maxHeight: 40),
+                  suffixIcon: switch (chat.repo.cache) {
+                    _ when value.text.isNotEmpty =>
+                      ToolButton(LucideIcons.x, '清空搜索', query.clear, size: 16),
+                    final cache? => DownloadShortcut(cache.downloads, openDownloads),
+                    null => null,
+                  },
                 ),
               ),
             ),
@@ -283,6 +285,7 @@ class AccountDrawer extends StatelessWidget {
     BuildContext context,
     ChatController chat,
     VoidCallback logout,
+    Future<void> Function(BuildContext) openDownloads,
   ) {
     final duration = context.motion;
     Navigator.of(context, rootNavigator: true).push(
@@ -295,7 +298,9 @@ class AccountDrawer extends StatelessWidget {
         reverseTransitionDuration: duration,
         pageBuilder: (_, _, _) => ListenableBuilder(
           listenable: chat,
-          builder: (_, _) => AccountDrawer(chat, logout: logout),
+          builder: (_, _) => AccountDrawer(
+            chat, logout: logout, openDownloads: openDownloads,
+          ),
         ),
         transitionsBuilder: (_, animation, _, child) => Align(
           alignment: Alignment.centerLeft,
@@ -312,15 +317,27 @@ class AccountDrawer extends StatelessWidget {
     );
   }
 
-  const AccountDrawer(this.chat, {super.key, required this.logout});
+  const AccountDrawer(this.chat, {
+    super.key,
+    required this.logout,
+    required this.openDownloads,
+  });
   final ChatController chat;
   final VoidCallback logout;
+  final Future<void> Function(BuildContext) openDownloads;
 
   @override
   Widget build(BuildContext context) {
     final ui = context.ui;
     final online = chat.live.state == live.ConnectionState.online;
     Future<void> select(String value, BuildContext source) async {
+      if (value == 'downloads') {
+        await openDownloads(source);
+        if (context.mounted && ModalRoute.isCurrentOf(context) == true) {
+          Navigator.pop(context);
+        }
+        return;
+      }
       if (value == 'profile' || value == 'notifications') {
         await showPanel<void>(
           context: source,
@@ -418,8 +435,10 @@ class AccountDrawer extends StatelessWidget {
                 ('general', LucideIcons.settings, '通用设置'),
               ('appearance', LucideIcons.palette, '外观设置'),
               ('performance', LucideIcons.gauge, '性能设置'),
-              if (chat.repo.cache != null)
+              if (chat.repo.cache != null) ...[
+                ('downloads', LucideIcons.download, '下载'),
                 ('cache', LucideIcons.hardDrive, '缓存管理'),
+              ],
               ('about', LucideIcons.info, '关于'),
               if (!online) ('connect', LucideIcons.refreshCw, '重新连接'),
               ('logout', LucideIcons.logOut, '退出登录'),
