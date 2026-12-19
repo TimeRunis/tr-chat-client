@@ -84,6 +84,7 @@ bool FlutterWindow::OnCreate() {
         panel.rows.push_back(std::get<std::string>(entry));
       }
       shell_.Flash(std::get<bool>(args[2]));
+      shell_.SetTooltip(args.size() > 3 ? std::get<std::string>(args[3]) : "TR Chat");
       panel.Update();
       result->Success();
       return;

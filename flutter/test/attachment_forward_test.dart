@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tr_chat/application/chat_controller.dart';
 import 'package:tr_chat/data/attachment_cache.dart';
@@ -85,6 +86,39 @@ void main() {
     expect(target.draft, 'draft');
     expect(target.pending, isEmpty);
   });
+
+  test(
+    'forwarding a downloaded file opens the new ID offline by message hash',
+    () async {
+      final incoming = Message.fromJson({
+        ...message.toJson(),
+        'file': {
+          ...file.toJson(),
+          'sha256': sha256.convert('abc'.codeUnits).toString(),
+          'sha256Source': 'client',
+        },
+      });
+      source.merge([incoming]);
+      final local = await chat.original(source, incoming.file!, (_) {});
+      await cache.thumbnail(source.room, incoming.file!);
+      await chat.forwardMessage(source, incoming, target);
+      final sent = target.messages.last.file!;
+      expect(sent.id, isNot(file.id));
+      expect(sent.sha256, incoming.file!.sha256);
+      expect(sent.sha256Source, 'client');
+      cache.localOnly = true;
+      expect(
+        (await chat.original(
+          target,
+          sent,
+          (_) => fail('download started'),
+        )).path,
+        local.path,
+      );
+      expect(await cache.thumbnail(target.room, sent), 'abc'.codeUnits);
+      expect(cache.downloads.isEmpty, isTrue);
+    },
+  );
 
   for (final fromPush in [true, false]) {
     test(

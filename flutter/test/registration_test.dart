@@ -100,6 +100,79 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  test(
+    'saved credentials are opt-in, scoped to a server, and survive logout',
+    () async {
+      const server = 'https://example.org';
+      await session.login(server, 'alice', 'first');
+      await session.signOut();
+      expect(await session.savedLogin(), isNull);
+      await session.login('$server/', ' alice ', ' p ass ', remember: true);
+      expect(store.values['trchat.session'], isNot(contains('p ass')));
+      await session.signOut();
+      session.address = 'https://example.org:8443';
+      expect(await session.savedLogin(), isNull);
+      session.address = server;
+      api.loginError = const ChatError('failed');
+      await session.login(server, 'bob', 'incorrect', remember: true);
+      expect(await session.savedLogin(), (
+        account: 'alice',
+        password: ' p ass ',
+      ));
+    },
+  );
+
+  testWidgets(
+    'saved login fills masked fields and can be forgotten without logging in',
+    (tester) async {
+      await session.login(session.address, 'alice', 'secret', remember: true);
+      await session.signOut();
+      await showLogin(tester);
+      final fields = tester
+          .widgetList<TextField>(find.byType(TextField))
+          .toList();
+      expect(fields.first.controller!.text, 'alice');
+      expect(fields.last.controller!.text, 'secret');
+      expect(fields.last.obscureText, isTrue);
+      expect(
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        isTrue,
+      );
+      await tester.enterText(find.byType(TextField).first, 'bob');
+      expect(fields.last.controller!.text, isEmpty);
+      await tester.tap(find.text('记住账号和密码'));
+      await tester.pumpAndSettle();
+      expect(await session.savedLogin(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await showLogin(tester);
+      expect(
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        isFalse,
+      );
+      for (final field in tester.widgetList<TextField>(
+        find.byType(TextField),
+      )) {
+        expect(field.controller!.text, isEmpty);
+      }
+    },
+  );
+
+  testWidgets('successful opt-in remembers the login form', (tester) async {
+    await showLogin(tester);
+    await tester.enterText(find.byType(TextField).first, '  alice ');
+    await tester.enterText(find.byType(TextField).last, 's ecret ');
+    await tester.tap(find.text('记住账号和密码'));
+    await tester.pumpAndSettle();
+    expect(await session.savedLogin(), isNull);
+    await tester.tap(find.text('登录'));
+    await tester.pumpAndSettle();
+    expect(await session.savedLogin(), (
+      account: 'alice',
+      password: 's ecret ',
+    ));
+    session.chat!.stop();
+  });
+
   test('limits count Unicode scalars and UTF-8 bytes independently', () {
     String? validate({
       String account = 'abc',

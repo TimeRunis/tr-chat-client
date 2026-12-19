@@ -23,8 +23,28 @@ class WorkspaceCache extends CacheDatabase {
         category TEXT NOT NULL, entry TEXT NOT NULL,
         PRIMARY KEY(room, membership, seq)
       ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS cache_upgrades (
+        name TEXT PRIMARY KEY, state TEXT NOT NULL
+      ) WITHOUT ROWID;
     ''');
   }
+
+  Json? get attachmentUpgrade => access<Json?>(null, (db) {
+    final row = db
+        .select(
+          "SELECT state FROM cache_upgrades WHERE name='attachment_hash_v1'",
+        )
+        .firstOrNull;
+    return row == null ? null : jsonDecode(row['state']) as Json;
+  });
+
+  bool saveAttachmentUpgrade(Json state) => access(false, (db) {
+    db.execute(
+      "INSERT OR REPLACE INTO cache_upgrades VALUES('attachment_hash_v1',?)",
+      [jsonEncode(state)],
+    );
+    return true;
+  }, create: true);
 
   bool get hasSnapshot => access(
     false,

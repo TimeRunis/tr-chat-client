@@ -8,6 +8,7 @@ import '../data/account_caches.dart';
 import '../data/attachment_cache.dart';
 import '../data/chat_repository.dart';
 import '../data/device_store.dart';
+import '../data/saved_login.dart';
 import '../data/windows_sessions.dart';
 import '../domain/models.dart';
 import '../domain/network_settings.dart';
@@ -32,6 +33,19 @@ class SessionController extends ChangeNotifier {
   final Future<Directory?> Function(String key) cacheDirectory;
   final DeviceStore store;
   late final caches = AccountCaches(store, cacheDirectory);
+  late final _logins = SavedLogins(store);
+  bool _secondaryWindow = false;
+  bool get secondaryWindow => _secondaryWindow;
+  Future<SavedLogin?> savedLogin() async {
+    if (secondaryWindow) return null;
+    return _logins.read(parseServer(address));
+  }
+
+  Future<void> forgetLogin() async {
+    if (secondaryWindow) return;
+    await _logins.forget(parseServer(address));
+  }
+
   final ChatApi Function(Uri server, [String? token])? _factory;
   Uri? _proxy;
   bool _ignoreCertificate = false;
@@ -121,6 +135,7 @@ class SessionController extends ChangeNotifier {
         _ignoreCertificate = saved.ignoreCertificate;
       }
       final primary = await windows?.claimPrimary() ?? true;
+      _secondaryWindow = !primary;
       final raw = await store.read(_key);
       if (raw == null) return;
       final device = jsonDecode(raw) as Json;
@@ -192,6 +207,7 @@ class SessionController extends ChangeNotifier {
     String account,
     String password, {
     String? failureHint,
+    bool remember = false,
   }) async {
     if (busy || chat != null) return;
     error = null;
@@ -202,7 +218,8 @@ class SessionController extends ChangeNotifier {
       final uri = parseServer(server);
       address = uri.toString();
       if (windows != null) {
-        if (!await windows!.claimPrimary()) {
+        _secondaryWindow = !await windows!.claimPrimary();
+        if (_secondaryWindow) {
           final raw = await store.read(_key);
           if (raw != null) {
             final active = jsonDecode(raw) as Json;
@@ -225,6 +242,7 @@ class SessionController extends ChangeNotifier {
       // Additional windows keep their login in memory. They must never
       // replace the first window's saved credentials or connection settings.
       if (_ownsSession) {
+        if (remember) await _logins.save(uri, account.trim(), password);
         await store.write(
           _key,
           jsonEncode({
@@ -278,6 +296,7 @@ class SessionController extends ChangeNotifier {
       restoreLocal: restoreLocal,
     );
     repo.restore();
+    await repo.optimization.prepare();
     await controller.appearance.restore();
     await controller.performance.restore();
     await controller.alerts.restore();

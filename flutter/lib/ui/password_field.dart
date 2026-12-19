@@ -8,12 +8,14 @@ class PasswordField extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onSubmit,
+    this.onChanged,
     this.enabled = true,
     this.newPassword = false,
     this.next = false,
   });
   final TextEditingController controller;
   final VoidCallback onSubmit;
+  final ValueChanged<String>? onChanged;
   final bool enabled, newPassword, next;
   @override
   State<PasswordField> createState() => _PasswordFieldState();
@@ -28,6 +30,7 @@ class _PasswordFieldState extends State<PasswordField> {
     obscureText: hidden,
     textInputAction: widget.next ? TextInputAction.next : TextInputAction.done,
     onSubmitted: widget.next ? null : (_) => widget.onSubmit(),
+    onChanged: widget.onChanged,
     autofillHints: [
       widget.newPassword ? AutofillHints.newPassword : AutofillHints.password,
     ],

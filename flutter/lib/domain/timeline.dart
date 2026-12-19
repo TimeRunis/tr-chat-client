@@ -49,6 +49,7 @@ class Timeline {
   Message latestVersion(Message m) {
     final known = knownAt(m.seq);
     if (known == null) return m;
+    if (m.addsFileHashTo(known)) return m;
     return known.id != m.id || known.recalled || known.changeSeq >= m.changeSeq
         ? known
         : m;
@@ -57,9 +58,13 @@ class Timeline {
   Message applyVersion(Message m) {
     if (m.roomId != room.id || m.seq < room.visibleFrom) return m;
     final current = latestVersion(m);
-    if (current.changeSeq == 0 && !current.recalled) return current;
-    if (current.recalled) _recalled.add(current.id);
-    _changes[m.seq] = current;
+    if (current.changeSeq == 0 && !current.recalled) {
+      final known = knownAt(m.seq);
+      if (known == null || !current.addsFileHashTo(known)) return current;
+    } else {
+      if (current.recalled) _recalled.add(current.id);
+      _changes[m.seq] = current;
+    }
     if (_messages.containsKey(m.seq)) _messages[m.seq] = current;
     if (buffered.containsKey(m.seq)) buffered[m.seq] = current;
     if (_window?.containsKey(m.seq) == true) _window![m.seq] = current;

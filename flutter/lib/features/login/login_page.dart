@@ -23,11 +23,67 @@ class _LoginPageState extends State<LoginPage> {
   final account = TextEditingController(), password = TextEditingController();
   late final registration = RegistrationController(widget.session);
   String? warning;
+  bool remember = false, forgetting = false;
+  bool hasSavedLogin = false;
+  bool filledPassword = false;
+  int revision = 0;
 
   @override
   void initState() {
     super.initState();
     registration.check(server);
+    _restoreLogin();
+  }
+
+  Future<void> _restoreLogin() async {
+    final request = ++revision;
+    final endpoint = server;
+    try {
+      final saved = await widget.session.savedLogin();
+      if (!mounted ||
+          saved == null ||
+          request != revision ||
+          endpoint != server ||
+          registration.editing ||
+          account.text.isNotEmpty ||
+          password.text.isNotEmpty) {
+        return;
+      }
+      setState(() {
+        account.text = saved.account;
+        password.text = saved.password;
+        hasSavedLogin = true;
+        filledPassword = true;
+        remember = true;
+      });
+    } on Exception {
+      if (mounted && request == revision) {
+        setState(() => warning = '无法读取已保存的账号密码，请手动输入');
+      }
+    }
+  }
+
+  Future<void> _remember(bool? value) async {
+    if (value == null || forgetting || widget.session.busy) return;
+    revision++;
+    if (value || !hasSavedLogin) {
+      setState(() => remember = value);
+      return;
+    }
+    setState(() => forgetting = true);
+    try {
+      await widget.session.forgetLogin();
+      if (!mounted) return;
+      setState(() {
+        remember = false;
+        hasSavedLogin = false;
+        warning = null;
+      });
+    } on Exception {
+      if (mounted) setState(() => warning = '删除保存的账号密码失败，请重试');
+    } finally {
+      if (mounted) setState(() => forgetting = false);
+    }
   }
 
   @override
@@ -39,14 +95,20 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   void submit() {
-    if (widget.session.busy || registration.submitting) return;
+    if (widget.session.busy || registration.submitting || forgetting) return;
+    revision++;
     setState(
       () => warning = account.text.trim().isEmpty || password.text.isEmpty
           ? '请填写账号和密码'
           : null,
     );
     if (warning == null) {
-      widget.session.login(server, account.text, password.text);
+      widget.session.login(
+        server,
+        account.text,
+        password.text,
+        remember: remember,
+      );
     }
   }
 
@@ -58,7 +120,14 @@ class _LoginPageState extends State<LoginPage> {
       MaterialPageRoute(builder: (_) => ServerSettingsPage(widget.session)),
     );
     if (!mounted || saved != true) return;
-    if (server != previous) password.clear();
+    if (server != previous) {
+      account.clear();
+      password.clear();
+      hasSavedLogin = false;
+      filledPassword = false;
+      remember = false;
+      _restoreLogin();
+    }
     warning = null;
     registration.check(server);
   }
@@ -95,10 +164,16 @@ class _LoginPageState extends State<LoginPage> {
       children: [
         Text('还没有账号？', style: TextStyle(color: ui.muted, fontSize: 13)),
         TextButton(
-          onPressed: widget.session.busy
+          onPressed: widget.session.busy || forgetting
               ? null
               : () {
                   FocusScope.of(context).unfocus();
+                  revision++;
+                  if (filledPassword || hasSavedLogin) {
+                    account.clear();
+                    password.clear();
+                    filledPassword = false;
+                  }
                   warning = null;
                   r.check(server, openForm: true);
                 },
@@ -119,6 +194,13 @@ class _LoginPageState extends State<LoginPage> {
         const SizedBox(height: 32),
         TextField(
           controller: account,
+          onChanged: (_) {
+            revision++;
+            if (filledPassword) {
+              filledPassword = false;
+              password.clear();
+            }
+          },
           enabled: !session.busy,
           autocorrect: false,
           textInputAction: TextInputAction.next,
@@ -130,13 +212,28 @@ class _LoginPageState extends State<LoginPage> {
         ),
         const SizedBox(height: 12),
         PasswordField(
+          key: ValueKey(server),
           controller: password,
+          onChanged: (_) {
+            revision++;
+            filledPassword = false;
+          },
           enabled: !session.busy,
           onSubmit: submit,
         ),
-        const SizedBox(height: 20),
+        if (!session.secondaryWindow)
+          CheckboxListTile(
+            value: remember,
+            onChanged: session.busy || forgetting ? null : _remember,
+            title: const Text('记住账号和密码', style: TextStyle(fontSize: 14)),
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            horizontalTitleGap: 6,
+          ),
+        const SizedBox(height: 8),
         FilledButton(
-          onPressed: session.busy ? null : submit,
+          onPressed: session.busy || forgetting ? null : submit,
           child: session.busy ? const Busy() : const Text('登录'),
         ),
         if (error != null)
@@ -182,7 +279,7 @@ class _LoginPageState extends State<LoginPage> {
                   ToolButton(
                     LucideIcons.settings,
                     '服务器设置',
-                    widget.session.busy ? null : settings,
+                    widget.session.busy || forgetting ? null : settings,
                     size: 21,
                   ),
                   const SizedBox(width: 12),

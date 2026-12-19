@@ -110,6 +110,17 @@ void DesktopShell::RefreshTray() {
   }
 }
 
+void DesktopShell::SetTooltip(const std::string& text) {
+  wchar_t tip[_countof(icon_.szTip)]{};
+  if (text.empty() || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                            text.c_str(), -1, tip, _countof(tip))) {
+    wcscpy_s(tip, L"TR Chat");
+  }
+  if (wcscmp(tip, icon_.szTip) == 0) return;
+  wcscpy_s(icon_.szTip, tip);
+  Shell_NotifyIconW(NIM_MODIFY, &icon_);
+}
+
 bool DesktopShell::Hide() {
   if (!Shell_NotifyIconW(NIM_MODIFY, &icon_) &&
       !Shell_NotifyIconW(NIM_ADD, &icon_)) return false;

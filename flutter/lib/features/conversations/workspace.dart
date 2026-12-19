@@ -10,6 +10,7 @@ import '../../ui/controls.dart';
 import '../../ui/theme.dart';
 import '../../ui/conversation_transition.dart';
 import '../chat/chat_view.dart';
+import 'cache_optimization_dialog.dart';
 import 'downloads_page.dart';
 import 'new_conversation.dart';
 import 'sidebar.dart';
@@ -102,6 +103,30 @@ class _WorkspaceState extends State<Workspace> {
 
   void _toggle() => setState(() => collapsed = !collapsed);
   bool _showingDownloads = false;
+  ChatController? _optimizationPrompt;
+
+  bool get _canOptimize =>
+      !chat.closed &&
+      chat.foreground &&
+      !chat.localOnly &&
+      !chat.offline &&
+      chat.repo.loaded &&
+      chat.repo.optimization.pending &&
+      !chat.repo.optimization.running;
+
+  void _offerOptimization() {
+    if (_optimizationPrompt == chat || !_canOptimize) return;
+    final owner = _optimizationPrompt = chat;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || chat != owner) return;
+      if (!_canOptimize || ModalRoute.isCurrentOf(context) != true) {
+        _optimizationPrompt = null;
+        return;
+      }
+      await showCacheOptimization(context, owner.repo.optimization);
+      if (mounted && owner == chat && !chat.closed) setState(() {});
+    });
+  }
 
   Future<void> _openDownloads([BuildContext? source]) async {
     if (!mounted || chat.closed || _showingDownloads) return;
@@ -138,6 +163,7 @@ class _WorkspaceState extends State<Workspace> {
       final alert = chat.alerts.banner;
       final notice = chat.notice;
       final current = ModalRoute.isCurrentOf(context) == true;
+      if (current && openId == null) _offerOptimization();
       final canShowBanner =
           current &&
           chat.foreground &&

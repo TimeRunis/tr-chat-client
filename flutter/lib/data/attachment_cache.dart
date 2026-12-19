@@ -10,11 +10,14 @@ import 'package:path_provider/path_provider.dart';
 
 import '../domain/downloads.dart';
 import '../domain/models.dart';
+import 'attachment_index.dart';
 import 'chat_api.dart';
 import 'file_api.dart';
 import 'local_thumbnail.dart';
 import 'message_cache.dart';
 import 'workspace_cache.dart';
+
+part 'cache_duplicates.dart';
 
 enum CacheKind { image, video, file, thumbnail, messages }
 
@@ -27,8 +30,9 @@ CacheKind _kind(String? mediaType) {
 }
 
 class _Transfer {
-  _Transfer(this.item);
+  _Transfer(this.item, this.local);
   final DownloadItem item;
+  final _Key local;
   CancelToken token = CancelToken();
   bool running = false, paused = false, cancelled = false;
   final result = Completer<File>();
@@ -42,8 +46,8 @@ class _Transfer {
   }
 }
 
-/// Disk entries belong to one server, account and membership. The same work
-/// is shared by history prefetch, the gallery, file exports and playback.
+/// Each account has a private index. Memberships own references and requests,
+/// not exclusive copies of the same verified bytes.
 class AttachmentCache {
   AttachmentCache(this.root, FileApi files) : _files = files, localOnly = false;
   AttachmentCache.forCleanup(this.root) : _files = null, localOnly = true;
@@ -52,6 +56,9 @@ class AttachmentCache {
   final FileApi? _files;
   late final messages = MessageCache(root);
   late final workspace = WorkspaceCache(root);
+  late final _index = AttachmentIndex(root);
+  final _publishing = <String, Future<void>>{};
+  final _checking = <String, Future<String>>{};
   bool localOnly;
   static const uncached = ChatError('文件尚未缓存，连接服务器后可查看', 409);
   static const unavailable = ChatError('私聊已结束，此文件未缓存到本机', 409);
@@ -127,11 +134,28 @@ class AttachmentCache {
 
   String _scope(Conversation room) =>
       _hash(jsonEncode([room.id, room.membership]));
-  _Key _key(Conversation room, Attachment file, bool thumb) => (
+  _Key _localKey(Conversation room, Attachment file, bool thumb) => (
     scope: _scope(room),
     id: _hash(file.id),
     kind: thumb ? CacheKind.thumbnail : _kind(file.mediaType),
   );
+
+  String _reference(_Key key, Attachment file) =>
+      '${key.kind.name}:${key.scope}:${key.id}:${file.size}';
+
+  String _content(Attachment file, bool thumb, String digest) =>
+      '${thumb ? 'thumb' : 'original'}:${_kind(file.mediaType).name}:${file.size}:$digest';
+
+  _Key _key(Conversation room, Attachment file, bool thumb) {
+    final digest = file.contentHash;
+    if (digest == null) return _localKey(room, file, thumb);
+    return (
+      scope: 'shared',
+      id: _content(file, thumb, digest),
+      kind: thumb ? CacheKind.thumbnail : _kind(file.mediaType),
+    );
+  }
+
   File _target(_Key key, Attachment file) {
     final ext = p.extension(file.name).toLowerCase();
     final suffix = RegExp(r'^\.[a-z0-9]{1,10}$').hasMatch(ext) ? ext : '';
@@ -159,17 +183,127 @@ class AttachmentCache {
     Attachment file, {
     bool thumb = false,
   }) async {
-    final key = _key(room, file, thumb);
+    final key = _localKey(room, file, thumb);
     _check(key);
+    final reference = _reference(key, file);
+    final digest = file.contentHash;
+    if (digest != null) {
+      final hit = await _index.find(_content(file, thumb, digest));
+      _check(key);
+      if (hit != null) return hit;
+    }
+    // Fall back to this attachment for older caches and messages that
+    // predate hashes. Never use a different ID's name or size as proof.
+    final linked = await _index.find(
+      reference,
+      expected: thumb ? null : digest,
+    );
+    _check(key);
+    if (linked != null) {
+      // Earlier previews were indexed by their own bytes. Key them by
+      // original content when the server later supplies that hash.
+      if (digest != null) {
+        _index.alias(reference, _content(file, thumb, digest), digest);
+      }
+      return linked;
+    }
     final target = _target(key, file);
     final stat = await target.stat();
     _check(key);
+    if (stat.type == FileSystemEntityType.notFound) {
+      final kept = await _index.find(
+        AttachmentIndex.diskRef(target),
+        expected: thumb ? null : digest,
+      );
+      _check(key);
+      if (kept == null || (!thumb && await kept.length() != file.size)) {
+        return null;
+      }
+      if (digest != null) {
+        _index.alias(
+          AttachmentIndex.diskRef(target),
+          _content(file, thumb, digest),
+          digest,
+        );
+      }
+      return kept;
+    }
     if (stat.type != FileSystemEntityType.file ||
         stat.size < 1 ||
         (thumb ? stat.size > 8 * 1024 * 1024 : stat.size != file.size)) {
       return null;
     }
-    return target;
+    if (digest == null) return target;
+    return _publish(key, file, target, digest);
+  }
+
+  Future<File> _commit(
+    _Key key,
+    Attachment file,
+    File input,
+    _Transfer job,
+  ) async {
+    if (key.kind != CacheKind.thumbnail) {
+      await File(
+        p.join(input.parent.path, 'info.json'),
+      ).writeAsString(jsonEncode({'mediaType': file.mediaType}), flush: true);
+    }
+    _check(key);
+    if (job.token.isCancelled) throw _cancelled;
+    return input.rename(_target(key, file).path);
+  }
+
+  // Only publish a shared entry for a digest supplied by the message.
+  // A download checks it while streaming. Locally imported files and
+  // complete partials are verified once before sharing.
+  Future<File?> _publish(
+    _Key key,
+    Attachment file,
+    File input,
+    String digest, {
+    _Transfer? job,
+    String? receivedDigest,
+  }) async {
+    final staged = job != null;
+    final thumb = key.kind == CacheKind.thumbnail;
+    if (!thumb) {
+      final actual =
+          receivedDigest ??
+          await _checking.putIfAbsent(
+            input.path,
+            () => attachmentDigest(input.path).whenComplete(() {
+              _checking.remove(input.path);
+            }),
+          );
+      if (actual != digest) {
+        if (!staged) return null;
+        await input.delete();
+        throw const ChatError('文件校验失败，请重新下载');
+      }
+    }
+    final shared = _content(file, thumb, digest);
+    final previous = _publishing[shared];
+    final done = Completer<void>();
+    _publishing[shared] = done.future;
+    try {
+      if (previous != null) await previous;
+      final existing = await _index.find(shared);
+      _check(key);
+      if (job?.token.isCancelled == true) throw _cancelled;
+      final ref = _reference(key, file);
+      if (existing != null && _index.alias(shared, ref, digest)) {
+        if (staged) await input.delete();
+        return existing;
+      }
+      final target = staged ? await _commit(key, file, input, job) : input;
+      final stat = await target.stat();
+      _check(key);
+      _index.record(target, stat, key.kind.name, digest, [shared, ref]);
+      return target;
+    } finally {
+      if (_publishing[shared] == done.future) _publishing.remove(shared);
+      done.complete();
+    }
   }
 
   Future<Uint8List> thumbnail(Conversation room, Attachment file) async {
@@ -243,7 +377,8 @@ class AttachmentCache {
     void Function(double)? progress,
   }) async {
     final key = _key(room, file, thumb);
-    _check(key);
+    final local = _localKey(room, file, thumb);
+    _check(local);
     if (!thumb) {
       if (background && source == null && _suppressed.contains(key)) {
         throw _cancelled;
@@ -253,17 +388,33 @@ class AttachmentCache {
       if (prior != null && prior.cancelled) {
         // Let the old writer finish closing its file before a manual retry.
         await prior.result.future.then<void>((_) {}, onError: (Object _) {});
-        _check(key);
+        _check(local);
       }
     }
+    // A history refresh can add or correct the digest of an existing file ID
+    // while that ID still owns its .part file.
+    final owner =
+        _jobs[key] ??
+        _jobs[local] ??
+        _jobs.values.where((job) => job.local == local).firstOrNull;
+    if (owner != null && owner != _jobs[key]) {
+      if (!background && owner.paused) {
+        downloads.manage(DownloadAction.resume, owner.item);
+      }
+      await owner.result.future;
+      _check(local);
+      final hit = await lookup(room, file, thumb: thumb);
+      if (hit != null) return hit;
+    }
     final job = _jobs.putIfAbsent(key, () {
-      final next = _Transfer(DownloadItem(file, room));
+      final next = _Transfer(DownloadItem(file, room), local);
       next.run = () async {
         next.running = true;
         try {
           final target = await lookup(room, file, thumb: thumb);
-          final value = target ?? await _write(room, file, key, next, preview);
-          _check(key);
+          final value =
+              target ?? await _write(room, file, local, next, preview);
+          _check(local);
           next.result.complete(value);
         } catch (e, s) {
           if (next.cancelled) {
@@ -313,7 +464,29 @@ class AttachmentCache {
       _pump();
     }
     try {
-      return await job.result.future;
+      final value = await job.result.future;
+      _check(local);
+      return value;
+    } on ChatError catch (error) {
+      // A different membership may have lost permission while we waited.
+      // Retry with this message's own ID, never bypass a manual cancellation.
+      if (job.local == local ||
+          !(error.status == 403 ||
+              error.status == 404 ||
+              error.status == 410 ||
+              (error.status == 499 && _removed.contains(job.local.scope)))) {
+        rethrow;
+      }
+      _check(local);
+      return _get(
+        room,
+        file,
+        thumb: thumb,
+        background: background,
+        source: source,
+        preview: preview,
+        progress: progress,
+      );
     } finally {
       if (progress != null) job.listeners.remove(progress);
     }
@@ -322,6 +495,7 @@ class AttachmentCache {
   // The management page may reuse a local preview, but must never trigger a
   // new download just by showing an item that the user paused or cancelled.
   Future<File?> downloadPreview(DownloadItem item) async {
+    _check(_localKey(item.room, item.file, true));
     final key = _key(item.room, item.file, true);
     final pending = _jobs[key];
     return pending == null
@@ -415,6 +589,7 @@ class AttachmentCache {
     final source = job.source;
     final target = _target(key, file);
     final partial = File('${target.path}.part');
+    String? receivedDigest;
     if (localOnly && source == null && preview == null) throw uncached;
     await target.parent.create(recursive: true);
     try {
@@ -453,7 +628,12 @@ class AttachmentCache {
             if (job.token.isCancelled) throw _cancelled;
             if (localOnly) throw uncached;
             try {
-              await _files!.download(file, partial, job.token, progress);
+              receivedDigest = await _files!.download(
+                file,
+                partial,
+                job.token,
+                progress,
+              );
               if (job.token.isCancelled) throw _cancelled;
               break;
             } on ChatError catch (e) {
@@ -471,13 +651,18 @@ class AttachmentCache {
           await partial.delete();
           throw const ChatError('文件不完整，请重新下载');
         }
-        _check(key);
-        await File(
-          p.join(target.parent.path, 'info.json'),
-        ).writeAsString(jsonEncode({'mediaType': file.mediaType}), flush: true);
       }
       _check(key);
-      return await partial.rename(target.path);
+      final digest = file.contentHash;
+      if (digest == null) return await _commit(key, file, partial, job);
+      return (await _publish(
+        key,
+        file,
+        partial,
+        digest,
+        job: job,
+        receivedDigest: receivedDigest,
+      ))!;
     } finally {
       if (await partial.exists()) {
         if (key.kind == CacheKind.thumbnail ||
@@ -535,6 +720,7 @@ class AttachmentCache {
 
   Future<void> clear(Set<CacheKind> kinds) async {
     if (_closed || kinds.isEmpty) return;
+    if (_optimizing) throw const ChatError('正在优化缓存', 409);
     if (_clearing.isNotEmpty) throw const ChatError('正在清理缓存', 499);
     _clearing.addAll(kinds);
     try {
@@ -543,6 +729,11 @@ class AttachmentCache {
       if (_clearing.isEmpty) return;
       await _cancel(kinds: _clearing);
       await _scan(remove: _clearing);
+      if (_clearing.length == CacheKind.values.length - 1) {
+        _index.clear();
+      } else {
+        _index.remove(_clearing.map((kind) => kind.name));
+      }
       if (_clearing.contains(CacheKind.image)) {
         workspace.clearFiles(FileCategory.image);
       }
@@ -557,6 +748,7 @@ class AttachmentCache {
     }
   }
 
+  bool _optimizing = false;
   Future<Map<CacheKind, int>> _scan({Set<CacheKind> remove = const {}}) async {
     final bytes = <CacheKind, int>{};
     await for (final scope in _folders(root)) {
@@ -564,8 +756,8 @@ class AttachmentCache {
         try {
           final id = p.basename(folder.path);
           final membership = p.basename(scope.path);
-          final writing = _jobs.keys.where(
-            (key) => key.scope == membership && key.id == id,
+          final writing = _jobs.values.where(
+            (job) => job.local.scope == membership && job.local.id == id,
           );
           final files = await folder
               .list(followLinks: false)
@@ -592,7 +784,7 @@ class AttachmentCache {
               continue;
             }
             if (writing.any(
-              (key) => (key.kind == CacheKind.thumbnail) == thumb,
+              (job) => (job.local.kind == CacheKind.thumbnail) == thumb,
             )) {
               continue;
             }
@@ -623,7 +815,7 @@ class AttachmentCache {
     final valid = rooms.map(_scope).toSet();
     _removed.removeAll(valid);
     for (final scope
-        in _jobs.keys.map((k) => k.scope).toSet().difference(valid)) {
+        in _jobs.values.map((j) => j.local.scope).toSet().difference(valid)) {
       _removed.add(scope);
       await _cancel(scope: scope);
     }
@@ -639,12 +831,11 @@ class AttachmentCache {
   Future<void> stopTransfers(Conversation room) => _cancel(scope: _scope(room));
 
   Future<void> _cancel({String? scope, Set<CacheKind>? kinds}) async {
-    bool matches(_Key key) =>
-        (scope == null || key.scope == scope) &&
-        (kinds == null || kinds.contains(key.kind));
     final jobs = [
       for (final e in _jobs.entries)
-        if (matches(e.key)) e,
+        if ((scope == null || e.value.local.scope == scope) &&
+            (kinds == null || kinds.contains(e.key.kind)))
+          e,
     ];
     for (final job in jobs) {
       _stopJob(job.key, job.value);
@@ -660,6 +851,7 @@ class AttachmentCache {
     if (!_closed) downloads.dispose();
     _closed = true;
     workspace.close();
+    _index.close();
     messages.close();
     return _cancel();
   }

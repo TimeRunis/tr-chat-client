@@ -283,13 +283,20 @@ void main() {
     });
     Future<void> run() async {
       await target.writeAsString('he');
-      await api.download(
-        const Attachment('1', 'a', 5, 'text/plain'),
+      final hash = await api.download(
+        Attachment(
+          '1',
+          'a',
+          5,
+          'text/plain',
+          sha256: sha256.convert(utf8.encode('hello')).toString(),
+        ),
         target,
         CancelToken(),
         (_) {},
       );
       expect(await target.readAsString(), 'hello');
+      expect(hash, sha256.convert(utf8.encode('hello')).toString());
     }
 
     await run();

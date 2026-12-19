@@ -26,6 +26,7 @@ class DesktopShell {
   void Flash(bool enabled);
   void Tick();
   void SetAvatar(const std::vector<uint8_t>& pixels);
+  void SetTooltip(const std::string& text);
   void TrayEvent(LPARAM event);
   void RefreshTray();
   void Detach();

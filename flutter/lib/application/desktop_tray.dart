@@ -82,6 +82,22 @@ class DesktopTray {
     }
   }
 
+  String get _tooltip {
+    final user = chat.me;
+    final heading = 'TR Chat · ID ${user.id}\n';
+    final name = user.name
+        .replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), ' ')
+        .trim();
+    // NOTIFYICONDATAW reserves one of its 128 UTF-16 units for the terminator.
+    if (heading.length + name.length <= 127) return '$heading$name';
+    final text = StringBuffer(heading);
+    for (final character in name.characters) {
+      if (text.length + character.length > 126) break;
+      text.write(character);
+    }
+    return '$text…';
+  }
+
   void sync() {
     if (disposed || chat.closed || colors.isEmpty) return;
     unread.update(chat.repo.rooms.values.map((t) => t.room));
@@ -98,7 +114,8 @@ class DesktopTray {
           _online(r),
         ],
     ];
-    final key = jsonEncode([colors, rows, current != null]);
+    final tooltip = _tooltip;
+    final key = jsonEncode([colors, rows, current != null, tooltip]);
     if (key != signature) {
       signature = key;
       _renderId++;
@@ -107,6 +124,7 @@ class DesktopTray {
           colors,
           [for (final r in unread.rows) r.membership],
           current != null,
+          tooltip,
         ]),
       );
     }
@@ -267,6 +285,8 @@ class DesktopTray {
   void dispose() {
     disposed = true;
     chat.removeListener(sync);
-    unawaited(channel.invokeMethod<void>('trayUpdate', [colors, [], false]));
+    unawaited(
+      channel.invokeMethod<void>('trayUpdate', [colors, [], false, 'TR Chat']),
+    );
   }
 }

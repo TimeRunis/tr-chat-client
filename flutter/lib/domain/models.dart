@@ -91,6 +91,13 @@ class Sticker {
 
 class Attachment {
   final String id, name, mediaType;
+  final String? sha256, sha256Source;
+  static final _digestPattern = RegExp(r'^[0-9a-f]{64}$');
+  String? get contentHash {
+    final value = sha256?.toLowerCase();
+    return value != null && _digestPattern.hasMatch(value) ? value : null;
+  }
+
   final int size;
   final bool isAnimated, isInvalid, isSticker;
   static const autoImageLimit = 5 * 1024 * 1024;
@@ -101,6 +108,8 @@ class Attachment {
     this.name,
     this.size,
     this.mediaType, {
+    this.sha256,
+    this.sha256Source,
     this.isAnimated = false,
     this.isInvalid = false,
     this.isSticker = false,
@@ -110,6 +119,8 @@ class Attachment {
     j['name'],
     int.parse(j['size']),
     j['mediaType'] ?? binaryMediaType,
+    sha256: j['sha256'] is String ? j['sha256'] : null,
+    sha256Source: j['sha256Source'] is String ? j['sha256Source'] : null,
     isAnimated: j['isAnimated'] == true,
     isInvalid: j['isInvalid'] == true,
     isSticker: j['isSticker'] == true,
@@ -119,6 +130,8 @@ class Attachment {
     'name': name,
     'size': '$size',
     'mediaType': mediaType,
+    'sha256': ?sha256,
+    'sha256Source': ?sha256Source,
     'isAnimated': isAnimated,
     if (isInvalid) 'isInvalid': true,
     if (isSticker) 'isSticker': true,
@@ -243,6 +256,21 @@ class Message implements ForwardSource {
   final DateTime? editedAt, recalledAt;
   final String? recalledBy;
   bool get recalled => recalledAt != null || recalledBy != null;
+  // Backfilling a file hash does not increment the message's changeSeq.
+  bool addsFileHashTo(Message previous) {
+    final next = file;
+    final old = previous.file;
+    return next != null &&
+        old != null &&
+        id == previous.id &&
+        changeSeq == previous.changeSeq &&
+        next.id == old.id &&
+        next.isInvalid == old.isInvalid &&
+        next.contentHash != null &&
+        (old.contentHash == null ||
+            (next.sha256Source == 'server' && old.sha256Source != 'server'));
+  }
+
   String get preview => recalled ? '[消息已撤回]' : file?.preview ?? text;
   bool editableBy(String user) => !recalled && file == null && sender == user;
   final String id, sender, clientId, text;

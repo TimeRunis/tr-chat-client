@@ -71,13 +71,14 @@ void main() {
       'second launch and duplicate login leave the primary online',
       () async {
         await first.restore();
-        await first.login(server, 'Alice', 'password');
+        await first.login(server, 'Alice', 'password', remember: true);
         final original = first.chat;
         expect(original, isNotNull);
         final saved = shared.values[key];
         await second.restore();
         expect(second.chat, isNull);
         expect(second.error, contains('当前已登录账号 Alice'));
+        expect(await second.savedLogin(), isNull);
         expect(second.canRestore, isFalse);
         await second.login('$server/', ' aLiCE ', 'password');
         expect(secondApi.logins, 0);
@@ -86,13 +87,14 @@ void main() {
         expect(first.chat!.closed, isFalse);
         expect(firstApi.logouts, 0);
         expect(shared.values[key], saved);
-        await second.login(server, 'Bob', 'password');
+        await second.login(server, 'Bob', 'password', remember: true);
         expect(second.chat!.me.id, lin.id);
         await second.signOut();
         expect(secondApi.logouts, 1);
         expect(firstApi.logouts, 0);
         expect(shared.values[key], saved);
         await first.signOut();
+        expect((await first.savedLogin())?.account, 'Alice');
         await second.login(server, 'Alice', 'password');
         expect(second.chat, isNotNull);
       },

@@ -32,7 +32,7 @@ class _Files extends PreviewFiles {
   }
 
   @override
-  Future<void> download(
+  Future<String?> download(
     Attachment file,
     File target,
     CancelToken token,
@@ -47,6 +47,7 @@ class _Files extends PreviewFiles {
     }
     await target.writeAsString(broken ? 'a' : 'abc');
     progress(1);
+    return null;
   }
 }
 
@@ -680,6 +681,14 @@ void main() {
     expect(api.downloads, 2);
     expect(await cache.lookup(room, photo), isNull);
     expect(await cache.lookup(room, document), isNotNull);
+    final firstThumb = await cache.lookup(room, photo, thumb: true);
+    final secondThumb = await cache.lookup(
+      room,
+      const Attachment('z', 'two.jpg', 3, 'image/jpeg'),
+      thumb: true,
+    );
+    expect(firstThumb, isNotNull);
+    expect(secondThumb!.path, isNot(firstThumb!.path));
     expect((await cache.usage())[CacheKind.thumbnail], 6);
   });
 }

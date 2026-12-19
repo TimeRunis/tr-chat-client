@@ -620,7 +620,7 @@ class PreviewFiles implements FileApi {
   }
 
   @override
-  Future<void> download(
+  Future<String?> download(
     Attachment file,
     File target,
     CancelToken token,
@@ -628,6 +628,7 @@ class PreviewFiles implements FileApi {
   ) async {
     await paths[file.id]!.copy(target.path);
     progress(1);
+    return null;
   }
 
   @override

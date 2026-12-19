@@ -336,7 +336,9 @@ class FileApi {
     return result;
   }
 
-  Future<void> download(
+  /// Check the stream only if the message has a hash to compare against.
+  /// A complete partial file still needs local verification.
+  Future<String?> download(
     Attachment file,
     File target,
     CancelToken token,
@@ -347,6 +349,7 @@ class FileApi {
     target,
     token,
     progress,
+    hashContents: file.contentHash != null,
   );
 
   Future<void> downloadSticker(Sticker sticker, File target) => _download(
@@ -357,18 +360,34 @@ class FileApi {
     (_) {},
   );
 
-  Future<void> _download(
+  Future<String?> _download(
     String path,
     int size,
     File target,
     CancelToken token,
-    void Function(double) progress,
-  ) async {
+    void Function(double) progress, {
+    bool hashContents = false,
+  }) async {
     try {
       var offset = await target.exists() ? await target.length() : 0;
-      if (offset == size && offset > 0) return;
+      if (offset == size && offset > 0) return null;
       if (offset > size) offset = 0;
       if (offset > 0) progress(offset / size);
+      String? digest;
+      ByteConversionSink startHash() => sha256.startChunkedConversion(
+        ChunkedConversionSink<Digest>.withCallback(
+          (values) => digest = values.single.toString(),
+        ),
+      );
+      var hash = hashContents ? startHash() : null;
+      // Read the saved prefix before opening the HTTP stream so a large
+      // partial file cannot stall the connection or buffer the response.
+      if (hash != null && offset > 0) {
+        await for (final chunk in target.openRead(0, offset)) {
+          if (token.isCancelled) throw const ChatError('传输已取消', 499);
+          hash.add(chunk);
+        }
+      }
       var result = await _read(path, token, offset: offset);
       if (result.statusCode == 416) {
         await result.data!.stream.drain<void>();
@@ -380,8 +399,10 @@ class FileApi {
           await result.data!.stream.listen(null).cancel();
           throw const ChatError('续传文件范围不匹配', 409);
         }
-      } else {
-        if (offset > 0) progress(0);
+      } else if (offset > 0) {
+        // The server returned the full body. Discard the partial's hash.
+        if (hash != null) hash = startHash();
+        progress(0);
         offset = 0;
       }
       final sink = target.openWrite(
@@ -392,6 +413,7 @@ class FileApi {
           result.data!.stream.map((chunk) {
             offset += chunk.length;
             if (offset > size) throw const ChatError('文件大小不匹配', 409);
+            hash?.add(chunk);
             progress(offset / size);
             return chunk;
           }),
@@ -402,6 +424,8 @@ class FileApi {
       if (offset != size || await target.length() != size) {
         throw const ChatError('文件不完整，请重新下载');
       }
+      hash?.close();
+      return digest;
     } on DioException catch (e) {
       throw _failure(e);
     } on FileSystemException {

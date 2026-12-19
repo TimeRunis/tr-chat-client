@@ -149,6 +149,12 @@ class MessageCache extends CacheDatabase {
         CASE WHEN json_valid(messages.payload) THEN
           COALESCE(CAST(json_extract(messages.payload,'$.changeSeq') AS INTEGER),0) <
           CAST(json_extract(excluded.payload,'$.changeSeq') AS INTEGER)
+          OR (json_extract(messages.payload,'$.changeSeq') = json_extract(excluded.payload,'$.changeSeq')
+            AND json_extract(messages.payload,'$.file.fileId') = json_extract(excluded.payload,'$.file.fileId')
+            AND json_extract(excluded.payload,'$.file.sha256') IS NOT NULL
+            AND (json_extract(messages.payload,'$.file.sha256') IS NULL OR
+              (json_extract(excluded.payload,'$.file.sha256Source') = 'server'
+                AND json_extract(messages.payload,'$.file.sha256Source') IS NOT 'server')))
           OR (json_extract(messages.payload,'$.changeSeq') IS NULL AND messages.payload<>excluded.payload)
         ELSE 1 END
         ''');

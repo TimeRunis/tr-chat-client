@@ -10,12 +10,16 @@ import 'chat_api.dart';
 import 'attachment_cache.dart';
 import 'account_caches.dart';
 import 'device_store.dart';
+import 'cache_database.dart';
+
+part 'cache_optimization.dart';
 
 class ChatRepository {
   ChatRepository(this.api, this.me, this.outbox, {this.cache, this.accounts});
   final AccountCaches? accounts;
   final AttachmentCache? cache;
   final ChatApi api;
+  late final optimization = CacheOptimization._(this);
   void Function(Conversation, Message)? onChange;
   Person me;
   final Outbox outbox;
@@ -190,7 +194,8 @@ class ChatRepository {
         last.seq >= room.visibleFrom &&
         (old != current ||
             previous?.id != last.id ||
-            previous?.changeSeq != last.changeSeq)) {
+            previous?.changeSeq != last.changeSeq ||
+            (previous != null && last.addsFileHashTo(previous)))) {
       final visible = current.applyVersion(last);
       cache?.messages.put(current.room, [visible]);
       _track(current, visible);
@@ -487,7 +492,10 @@ class ChatRepository {
     if (summary != null &&
         summary.roomId == room.id &&
         summary.seq == room.latest) {
-      if ((known[summary.seq]?.changeSeq ?? -1) <= summary.changeSeq) {
+      final saved = known[summary.seq];
+      if (saved == null ||
+          (saved.changeSeq <= summary.changeSeq &&
+              !saved.addsFileHashTo(summary))) {
         known[summary.seq] = summary;
       }
     }
