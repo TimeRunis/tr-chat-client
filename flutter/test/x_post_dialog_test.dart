@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tr_chat/application/chat_controller.dart';
-import 'package:tr_chat/data/chat_api.dart';
 import 'package:tr_chat/data/chat_repository.dart';
 import 'package:tr_chat/data/device_store.dart';
 import 'package:tr_chat/domain/models.dart';
@@ -19,13 +18,13 @@ class _XPostApi extends PreviewApi {
 
   @override
   Future<XPost> resolveXPost(String url) async => const XPost('', [
-    XPostMedia(
-      type: 'video',
-      url: 'https://media.example.test/post.mp4',
-      previewImageUrl: '',
-      previewProxyUrl: '',
-    ),
-  ]);
+        XPostMedia(
+          type: 'video',
+          url: 'https://media.example.test/post.mp4',
+          previewImageUrl: '',
+          previewProxyUrl: '',
+        ),
+      ]);
 
   @override
   Future<OfflineDownload> createOfflineDownload(
@@ -49,7 +48,8 @@ class _XPostApi extends PreviewApi {
   Future<({List<OfflineDownload> items, String? next})> offlineDownloads({
     String? before,
     int limit = 50,
-  }) async => (items: const <OfflineDownload>[], next: null);
+  }) async =>
+      (items: const <OfflineDownload>[], next: null);
 }
 
 void main() {
