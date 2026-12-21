@@ -171,6 +171,8 @@ class LocalFiles {
       final info = await inspectMedia(source, name);
       var document =
           mediaType == FileCategory.file || isPhotoshopDocument(name);
+      var resolvedMediaType = mediaType;
+      var resolvedMime = info.mime;
       Uint8List? encoded;
       // Some native PNG decoders expose only the default APNG frame.
       if (compress &&
@@ -179,9 +181,16 @@ class LocalFiles {
         try {
           encoded = await compressedWebP(source);
         } on ChatError {
-          // Preserve the original bytes and filename when a codec cannot
-          // produce a previewable image. Staging and I/O errors still surface.
-          document = true;
+          // Decoding can fail because a valid animated image exceeds the
+          // compression budget. Keep its original bytes and classify it from
+          // its signature so the message still uses an image bubble.
+          final detectedMime = await sniffMediaMime(source);
+          if (detectedMime?.startsWith('image/') == true) {
+            resolvedMediaType = FileCategory.image;
+            resolvedMime = detectedMime!;
+          } else {
+            document = true;
+          }
         }
       }
       if (encoded != null) {
@@ -197,12 +206,12 @@ class LocalFiles {
         safeName(name),
         size,
         ChatApi.newId(),
-        mediaType: document ? FileCategory.file : mediaType,
+        mediaType: document ? FileCategory.file : resolvedMediaType,
         mime: document
             ? binaryMediaType
             : encoded != null
             ? 'image/webp'
-            : info.mime,
+            : resolvedMime,
         isAnimated: encoded != null
             ? (await inspectMedia(target, name)).animated
             : !document && info.animated,

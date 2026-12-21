@@ -18,6 +18,24 @@ String mediaMime(String name, [List<int>? header]) {
   };
 }
 
+/// Detect a fallback media type from the file signature alone. This is used
+/// when image decoding fails, so a recognizable image can keep its original
+/// bytes and still be sent as image media.
+Future<String?> sniffMediaMime(File file) async {
+  final reader = await file.open();
+  try {
+    final header = await reader.read(defaultMagicNumbersMaxLength);
+    final type = lookupMimeType('', headerBytes: header);
+    return switch (type) {
+      'image/apng' => 'image/png',
+      final value when value?.startsWith('image/') == true => value,
+      _ => null,
+    };
+  } finally {
+    await reader.close();
+  }
+}
+
 // Probe the bytes that will be uploaded, including files staged without a suffix.
 Future<MediaInfo> inspectMedia(File file, String name) async {
   final reader = await file.open();
