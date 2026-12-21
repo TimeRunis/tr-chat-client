@@ -16,10 +16,6 @@
   <a href="assets/readme/mobile.gif"><img src="assets/readme/mobile.gif" width="28%" alt="移动端深色界面，筛选未读会话并打开私聊"></a>
 </p>
 
-<p align="center">
-  <sub>Windows 端发送群消息 · 移动端筛选未读会话 · 账号与消息均为模拟数据</sub>
-</p>
-
 TR Chat 支持私聊和群聊，可跨设备同步消息、图片、视频和文件。离线时也能查看本机已缓存的聊天记录和附件。
 
 ## 快速开始

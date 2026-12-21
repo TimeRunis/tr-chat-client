@@ -42,6 +42,30 @@ class LocalFiles {
     for (final file in await openFiles(confirmButtonText: '选择文件')) file.path,
   ];
 
+  static Future<List<String>> chooseMedia() async => [
+    for (final file in await openFiles(
+      acceptedTypeGroups: [
+        XTypeGroup(
+          label: '图片和视频',
+          extensions: [
+            for (final extension in _images) extension.substring(1),
+            'mp4',
+            'm4v',
+            'mov',
+            'webm',
+            'avi',
+            'mkv',
+            '3gp',
+            'mpeg',
+            'mpg',
+          ],
+        ),
+      ],
+      confirmButtonText: '选择媒体',
+    ))
+      file.path,
+  ];
+
   static Future<File?> chooseAvatar() async {
     final selected = await openFile(
       acceptedTypeGroups: [

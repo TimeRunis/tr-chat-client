@@ -35,6 +35,7 @@ class _Transfer {
   final _Key local;
   CancelToken token = CancelToken();
   bool running = false, paused = false, cancelled = false;
+  bool succeeded = false;
   final result = Completer<File>();
   final listeners = <void Function(double)>{};
   late final Future<void> Function() run;
@@ -56,6 +57,8 @@ class AttachmentCache {
   final FileApi? _files;
   late final messages = MessageCache(root);
   late final workspace = WorkspaceCache(root);
+  List<Json> get downloadedFiles => workspace.downloadedFiles();
+  void removeDownloadedFile(String id) => workspace.removeDownloadedFile(id);
   late final _index = AttachmentIndex(root);
   final _publishing = <String, Future<void>>{};
   final _checking = <String, Future<String>>{};
@@ -407,7 +410,7 @@ class AttachmentCache {
       if (hit != null) return hit;
     }
     final job = _jobs.putIfAbsent(key, () {
-      final next = _Transfer(DownloadItem(file, room), local);
+      final next = _Transfer(DownloadItem(file, room, thumbnail: thumb), local);
       next.run = () async {
         next.running = true;
         try {
@@ -415,6 +418,7 @@ class AttachmentCache {
           final value =
               target ?? await _write(room, file, local, next, preview);
           _check(local);
+          next.succeeded = true;
           next.result.complete(value);
         } catch (e, s) {
           if (next.cancelled) {
@@ -430,6 +434,9 @@ class AttachmentCache {
         } finally {
           next.running = false;
           if (next.result.isCompleted) {
+            if (!thumb && !file.image && next.succeeded) {
+              workspace.saveDownloadedFile(room, file);
+            }
             downloads.remove(next.item);
             _jobs.remove(key);
           }
@@ -438,6 +445,7 @@ class AttachmentCache {
 
       if (thumb) {
         // FileApi already limits network thumbnail traffic to two requests.
+        downloads.start(next.item);
         unawaited(next.run());
       } else {
         _waiting.add(key);

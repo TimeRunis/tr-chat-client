@@ -19,7 +19,7 @@ import 'time_label.dart';
 import 'invitations.dart';
 import 'notification_settings.dart';
 import 'appearance_page.dart';
-import 'profile_dialog.dart';
+import 'account_info_dialog.dart';
 import '../chat/chat_avatar.dart';
 import 'cache_management.dart';
 import 'downloads_page.dart';
@@ -162,9 +162,17 @@ class Sidebar extends StatelessWidget {
                   ),
                   suffixIconConstraints: const BoxConstraints(maxHeight: 40),
                   suffixIcon: switch (chat.repo.cache) {
-                    _ when value.text.isNotEmpty =>
-                      ToolButton(LucideIcons.x, '清空搜索', query.clear, size: 16),
-                    final cache? => DownloadShortcut(cache.downloads, openDownloads),
+                    _ when value.text.isNotEmpty => ToolButton(
+                      LucideIcons.x,
+                      '清空搜索',
+                      query.clear,
+                      size: 16,
+                    ),
+                    final cache? => DownloadShortcut(
+                      cache.downloads,
+                      chat.offlineDownloads,
+                      openDownloads,
+                    ),
                     null => null,
                   },
                 ),
@@ -298,9 +306,8 @@ class AccountDrawer extends StatelessWidget {
         reverseTransitionDuration: duration,
         pageBuilder: (_, _, _) => ListenableBuilder(
           listenable: chat,
-          builder: (_, _) => AccountDrawer(
-            chat, logout: logout, openDownloads: openDownloads,
-          ),
+          builder: (_, _) =>
+              AccountDrawer(chat, logout: logout, openDownloads: openDownloads),
         ),
         transitionsBuilder: (_, animation, _, child) => Align(
           alignment: Alignment.centerLeft,
@@ -317,7 +324,8 @@ class AccountDrawer extends StatelessWidget {
     );
   }
 
-  const AccountDrawer(this.chat, {
+  const AccountDrawer(
+    this.chat, {
     super.key,
     required this.logout,
     required this.openDownloads,
@@ -338,11 +346,11 @@ class AccountDrawer extends StatelessWidget {
         }
         return;
       }
-      if (value == 'profile' || value == 'notifications') {
+      if (value == 'account' || value == 'notifications') {
         await showPanel<void>(
           context: source,
-          builder: (_) => value == 'profile'
-              ? ProfileDialog(chat)
+          builder: (_) => value == 'account'
+              ? AccountInfoDialog(chat)
               : NotificationSettings(chat.alerts),
         );
         if (context.mounted && ModalRoute.isCurrentOf(context) == true) {
@@ -429,7 +437,7 @@ class AccountDrawer extends StatelessWidget {
             const Divider(height: 16),
             for (final (id, icon, text) in [
               if (!chat.localOnly)
-                ('profile', LucideIcons.userRoundPen, '头像与昵称'),
+                ('account', LucideIcons.userRoundPen, '账号信息'),
               ('notifications', LucideIcons.bell, '消息通知'),
               if (Theme.of(context).platform == TargetPlatform.windows)
                 ('general', LucideIcons.settings, '通用设置'),

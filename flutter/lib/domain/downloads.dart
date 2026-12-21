@@ -7,9 +7,10 @@ import 'models.dart';
 enum DownloadAction { pause, resume, cancel }
 
 class DownloadItem {
-  DownloadItem(this.file, this.room);
+  DownloadItem(this.file, this.room, {this.thumbnail = false});
   final Attachment file;
   final Conversation room;
+  final bool thumbnail;
   String get conversation => room.title;
   int _received = 0;
   int get received => _received;
@@ -40,8 +41,10 @@ class Downloads extends ChangeNotifier {
   DownloadSummary get summary {
     var received = 0, total = 0;
     for (final item in active) {
-      received += item.received;
-      total += item.file.size;
+      if (!item.thumbnail) {
+        received += item.received;
+        total += item.file.size;
+      }
     }
     return (
       active: _active.length,

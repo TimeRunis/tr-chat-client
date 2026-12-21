@@ -294,6 +294,12 @@ class SessionController extends ChangeNotifier {
       repo,
       () => signOut(expired: true),
       restoreLocal: restoreLocal,
+      onPasswordChanged: (password) async {
+        if (!_ownsSession) return;
+        final server = parseServer(address);
+        final saved = await _logins.read(server);
+        if (saved != null) await _logins.save(server, saved.account, password);
+      },
     );
     repo.restore();
     await repo.optimization.prepare();

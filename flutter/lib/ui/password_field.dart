@@ -12,11 +12,13 @@ class PasswordField extends StatefulWidget {
     this.enabled = true,
     this.newPassword = false,
     this.next = false,
+    this.label,
   });
   final TextEditingController controller;
   final VoidCallback onSubmit;
   final ValueChanged<String>? onChanged;
   final bool enabled, newPassword, next;
+  final String? label;
   @override
   State<PasswordField> createState() => _PasswordFieldState();
 }
@@ -37,6 +39,7 @@ class _PasswordFieldState extends State<PasswordField> {
     enableSuggestions: false,
     autocorrect: false,
     decoration: InputDecoration(
+      labelText: widget.label,
       hintText: widget.newPassword ? '密码（至少 8 个字符）' : '密码',
       prefixIcon: const Icon(LucideIcons.lockKeyhole, size: 18),
       suffixIcon: ToolButton(

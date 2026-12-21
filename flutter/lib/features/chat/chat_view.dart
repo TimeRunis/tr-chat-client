@@ -31,6 +31,7 @@ import '../groups/group_files.dart';
 import 'message_row.dart';
 import 'message_actions.dart';
 import 'forward_message.dart';
+import 'x_post_dialog.dart';
 import '../../ui/selection_bar.dart';
 import 'media_picker.dart';
 import 'sticker_panel.dart';
@@ -348,7 +349,7 @@ class _ChatViewState extends State<ChatView> {
       inputFocused: focus.hasFocus,
       showEmoji: emojiOpen,
       attachments: panel == _ComposerPanel.attachments
-          ? AttachmentTray(media: _media, file: _attach)
+          ? AttachmentTray(media: _media, file: _attach, xPost: _xPost)
           : null,
       emoji: StickerPanel(
         store: chat.stickers,
@@ -407,24 +408,6 @@ class _ChatViewState extends State<ChatView> {
       text: t.draft,
       selection: TextSelection.collapsed(offset: start + value.length),
     );
-  }
-
-  Future<void> _chooseFiles() async {
-    final recipient = t;
-    bool current() =>
-        mounted &&
-        t == recipient &&
-        chat.active == recipient &&
-        chat.canSend(recipient);
-    try {
-      final paths = await LocalFiles.chooseFiles();
-      if (paths.isEmpty || !mounted || !current()) return;
-      await _confirmFiles(paths, false, fromPicker: true);
-    } catch (_) {
-      if (!mounted || !current()) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('无法选择文件，请重试或直接拖入文件')));
-    }
   }
 
   bool get _acceptsFiles =>
@@ -509,6 +492,20 @@ class _ChatViewState extends State<ChatView> {
 
   Future<void> _media() async {
     _closeTray();
+    if (Platform.isWindows) {
+      final recipient = t;
+      try {
+        final paths = await LocalFiles.chooseMedia();
+        if (paths.isEmpty || !mounted || !chat.canSend(recipient)) return;
+        await _confirmFiles(paths, false, fromPicker: true);
+      } catch (_) {
+        if (mounted && chat.canSend(recipient)) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('无法选择图片或视频，请重试')));
+        }
+      }
+      return;
+    }
     final files = await Navigator.of(context, rootNavigator: true)
         .push<List<PendingFile>>(
           MaterialPageRoute(
@@ -525,6 +522,14 @@ class _ChatViewState extends State<ChatView> {
     }
     chat.sendFiles(t, files);
     _bottom();
+  }
+
+  Future<void> _xPost() async {
+    _closeTray();
+    await showPanel<void>(
+      context: context,
+      builder: (_) => XPostDialog(chat, t),
+    );
   }
 
   Future<void> _attach() async {
@@ -1107,9 +1112,7 @@ class _ChatViewState extends State<ChatView> {
                                         maintainState: true,
                                         visible: !selecting,
                                         child: Composer(
-                                          attach: windows
-                                              ? _chooseFiles
-                                              : _toggleTray,
+                                          attach: _toggleTray,
                                           pasteFiles: windows
                                               ? _pasteFiles
                                               : null,

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:convert';
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,23 +8,37 @@ import '../../application/chat_controller.dart';
 import '../../application/windows_file_drop.dart';
 import '../../data/chat_api.dart';
 import '../../ui/controls.dart';
+import '../../ui/password_field.dart';
 import '../../ui/theme.dart';
 import '../chat/media_picker.dart';
 import '../chat/chat_avatar.dart';
 
-class ProfileDialog extends StatefulWidget {
-  const ProfileDialog(this.chat, {super.key});
+class AccountInfoDialog extends StatefulWidget {
+  const AccountInfoDialog(this.chat, {super.key});
   final ChatController chat;
   @override
-  State<ProfileDialog> createState() => _ProfileDialogState();
+  State<AccountInfoDialog> createState() => _AccountInfoDialogState();
 }
 
-class _ProfileDialogState extends State<ProfileDialog> {
+class _AccountInfoDialogState extends State<AccountInfoDialog> {
   ChatController get chat => widget.chat;
   late String name = chat.me.name;
+  final currentPassword = TextEditingController();
+  final newPassword = TextEditingController();
+  final confirmPassword = TextEditingController();
   Uint8List? selected;
-  bool busy = false, remove = false;
+  bool busy = false, passwordBusy = false, remove = false;
   String? error;
+  String? passwordError;
+
+  @override
+  void dispose() {
+    currentPassword.dispose();
+    newPassword.dispose();
+    confirmPassword.dispose();
+    super.dispose();
+  }
+
   Future<void> pick({List<String>? dropped}) async {
     if (busy) return;
     setState(() {
@@ -64,12 +79,52 @@ class _ProfileDialogState extends State<ProfileDialog> {
     }
   }
 
+  Future<void> changePassword() async {
+    if (passwordBusy) return;
+    final value = newPassword.text;
+    if (currentPassword.text.isEmpty) {
+      setState(() => passwordError = '请输入旧密码');
+      return;
+    }
+    if (value.runes.length < 8 || utf8.encode(value).length > 1024) {
+      setState(() => passwordError = '新密码至少需要 8 个字符且不超过 1024 个 UTF-8 字节');
+      return;
+    }
+    if (value != confirmPassword.text) {
+      setState(() => passwordError = '两次输入的新密码不一致');
+      return;
+    }
+    setState(() {
+      passwordBusy = true;
+      passwordError = null;
+    });
+    try {
+      await chat.changePassword(currentPassword.text, value);
+      currentPassword.clear();
+      newPassword.clear();
+      confirmPassword.clear();
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('密码已修改')));
+      }
+    } on ChatError catch (e) {
+      if (mounted) setState(() => passwordError = e.message);
+    } catch (_) {
+      if (mounted) setState(() => passwordError = '无法修改密码，请稍后重试');
+    } finally {
+      if (mounted) setState(() => passwordBusy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => PanelDialog(
-    '头像与昵称',
+    '账号信息',
     Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Text('个人资料', style: context.ui.title),
+        const SizedBox(height: 12),
         Center(
           child: AvatarDropTarget(
             onDrop: busy ? null : (paths) => pick(dropped: paths),
@@ -150,6 +205,44 @@ class _ProfileDialogState extends State<ProfileDialog> {
         FilledButton(
           onPressed: busy ? null : save,
           child: busy ? const Busy() : const Text('保存'),
+        ),
+        const SizedBox(height: 24),
+        Text('修改密码', style: context.ui.title),
+        const SizedBox(height: 6),
+        PasswordField(
+          controller: currentPassword,
+          enabled: !passwordBusy,
+          onSubmit: changePassword,
+          next: true,
+          label: '旧密码',
+        ),
+        const SizedBox(height: 10),
+        PasswordField(
+          controller: newPassword,
+          enabled: !passwordBusy,
+          onSubmit: changePassword,
+          newPassword: true,
+          next: true,
+          label: '新密码',
+        ),
+        const SizedBox(height: 10),
+        PasswordField(
+          controller: confirmPassword,
+          enabled: !passwordBusy,
+          onSubmit: changePassword,
+          newPassword: true,
+          label: '再次输入新密码',
+        ),
+        if (passwordError != null) ...[
+          const SizedBox(height: 10),
+          ErrorLine(passwordError!),
+        ],
+        const SizedBox(height: 8),
+        Text('修改成功后，其他设备会退出登录。', style: context.ui.caption),
+        const SizedBox(height: 14),
+        FilledButton(
+          onPressed: passwordBusy ? null : changePassword,
+          child: passwordBusy ? const Busy() : const Text('修改密码'),
         ),
       ],
     ),

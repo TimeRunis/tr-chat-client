@@ -11,7 +11,10 @@ import '../data/chat_repository.dart';
 import '../data/device_notifications.dart';
 import '../data/live_connection.dart';
 import '../domain/models.dart';
+import '../domain/offline_download.dart';
+import '../domain/x_post.dart';
 import '../domain/timeline.dart';
+import 'offline_downloads.dart';
 import 'uploads.dart';
 import 'message_alerts.dart';
 import 'appearance.dart';
@@ -24,6 +27,7 @@ class ChatController extends ChangeNotifier {
     this.onExpired, {
     bool restoreLocal = false,
     NotificationDevice? notificationDevice,
+    this.onPasswordChanged,
   }) : _localOnly = restoreLocal {
     alerts = MessageAlerts(
       repo,
@@ -36,6 +40,7 @@ class ChatController extends ChangeNotifier {
     repo.cache?.messages.onFailure = () => notice = '无法读写本机聊天记录，将通过服务器同步';
     repo.cache?.workspace.onFailure = () => notice = '无法读写本机会话列表';
   }
+  final Future<void> Function(String password)? onPasswordChanged;
   bool _localOnly;
   late final MessageAlerts alerts;
   late final stickers = StickerStore(repo.outbox.key, repo.api);
@@ -69,6 +74,23 @@ class ChatController extends ChangeNotifier {
 
   final ChatRepository repo;
   late final uploads = Uploads(repo, _notify);
+  late final offlineDownloads = OfflineDownloads(repo.api, onError: _handle);
+  Future<XPost> resolveXPost(String url) =>
+      _action(() => repo.api.resolveXPost(url));
+  Future<OfflineDownload> queueXMedia(
+    Timeline timeline,
+    String url, {
+    String? name,
+  }) => _action(() => offlineDownloads.submit(timeline.room, url, name: name));
+  Future<void> changePassword(String current, String next) async {
+    await _action(() => repo.api.changePassword(current, next));
+    try {
+      await onPasswordChanged?.call(next);
+    } on Exception {
+      inform('密码已修改，但本机保存的登录密码未能更新，请重新保存');
+    }
+  }
+
   final VoidCallback onExpired;
   late final live = LiveConnection(repo.api, _event, _connectionChanged, sync);
   final _presence = <String, bool>{};
@@ -336,6 +358,7 @@ class ChatController extends ChangeNotifier {
   @override
   void dispose() {
     stop();
+    offlineDownloads.dispose();
     appearance.dispose();
     performance.dispose();
     repo.api.close();

@@ -26,6 +26,11 @@ class WorkspaceCache extends CacheDatabase {
       CREATE TABLE IF NOT EXISTS cache_upgrades (
         name TEXT PRIMARY KEY, state TEXT NOT NULL
       ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS downloaded_files (
+        id TEXT PRIMARY KEY, room TEXT NOT NULL, membership TEXT NOT NULL,
+        category TEXT NOT NULL, header TEXT NOT NULL, file TEXT NOT NULL,
+        completed_at INTEGER NOT NULL
+      ) WITHOUT ROWID;
     ''');
   }
 
@@ -45,6 +50,43 @@ class WorkspaceCache extends CacheDatabase {
     );
     return true;
   }, create: true);
+
+  List<Json> downloadedFiles() => access(
+    <Json>[],
+    (db) => [
+      for (final row in db.select(
+        'SELECT id,header,file,completed_at FROM downloaded_files ORDER BY completed_at DESC',
+      ))
+        {
+          'id': row['id'],
+          'header': jsonDecode(row['header']),
+          'file': jsonDecode(row['file']),
+          'completedAt': row['completed_at'],
+        },
+    ],
+  );
+
+  void saveDownloadedFile(Conversation room, Attachment file) => access<void>(
+    null,
+    (db) => db.execute(
+      'INSERT OR REPLACE INTO downloaded_files VALUES(?,?,?,?,?,?,?)',
+      [
+        '${room.id}:${room.membership}:${file.id}',
+        room.id,
+        room.membership,
+        file.category.name,
+        jsonEncode(room.header),
+        jsonEncode(file.toJson()),
+        DateTime.now().millisecondsSinceEpoch,
+      ],
+    ),
+    create: true,
+  );
+
+  void removeDownloadedFile(String id) => access<void>(
+    null,
+    (db) => db.execute('DELETE FROM downloaded_files WHERE id=?', [id]),
+  );
 
   bool get hasSnapshot => access(
     false,
@@ -196,6 +238,9 @@ class WorkspaceCache extends CacheDatabase {
 
   void clearFiles(FileCategory category) => access<void>(null, (db) {
     db.execute('DELETE FROM files WHERE category=?', [category.name]);
+    db.execute('DELETE FROM downloaded_files WHERE category=?', [
+      category.name,
+    ]);
   });
 
   // Revocation changes visibility only. Physical deletion requires manual cleanup.

@@ -134,7 +134,7 @@ class _WorkspaceState extends State<Workspace> {
     if (cache == null) return;
     _showingDownloads = true;
     try {
-      await showDownloads(context, cache, source);
+      await showDownloads(context, cache, chat, source);
     } finally {
       _showingDownloads = false;
     }

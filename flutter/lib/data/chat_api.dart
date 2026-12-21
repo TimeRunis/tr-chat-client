@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:uuid/uuid.dart';
 
 import '../domain/models.dart';
+import '../domain/offline_download.dart';
 import '../domain/registration.dart';
+import '../domain/x_post.dart';
 import 'file_api.dart';
 import 'network_client.dart';
 
@@ -96,6 +98,8 @@ class ChatApi {
     String path, {
     Json? body,
     Map<String, String>? params,
+    bool enveloped = true,
+    Duration timeout = const Duration(seconds: 15),
   }) async {
     HttpClientRequest? req;
     Future<Json> run() async {
@@ -124,7 +128,7 @@ class ChatApi {
         }
         rethrow;
       }
-      if (response.statusCode != 200) {
+      if (response.statusCode != 200 && response.statusCode != 202) {
         final delay = int.tryParse(response.headers.value('retry-after') ?? '');
         throw ChatError(
           result['message'] ?? '请求失败',
@@ -133,11 +137,11 @@ class ChatApi {
           result['code'] as String?,
         );
       }
-      return result['data'] as Json;
+      return enveloped ? result['data'] as Json : result;
     }
 
     try {
-      return await run().timeout(const Duration(seconds: 15));
+      return await run().timeout(timeout);
     } on ChatError {
       rethrow;
     } on TimeoutException {
@@ -242,6 +246,81 @@ class ChatApi {
   Future<Person> renameProfile(String name) async => Person.fromJson(
     await _request('PATCH', '/users/me', body: {'displayName': name}),
   );
+
+  Future<void> changePassword(String current, String next) async {
+    if (next.runes.length < 8 || utf8.encode(next).length > 1024) {
+      throw const ChatError('新密码至少需要 8 个字符且不超过 1024 个 UTF-8 字节', 400);
+    }
+    await _request(
+      'PUT',
+      '/users/me/password',
+      body: {'currentPassword': current, 'newPassword': next},
+    );
+  }
+
+  Future<XPost> resolveXPost(String url) async => XPost.fromJson(
+    await _request(
+      'GET',
+      '/x/posts',
+      params: {'url': url.trim()},
+      enveloped: false,
+      timeout: const Duration(seconds: 25),
+    ),
+  );
+
+  Future<OfflineDownload> createOfflineDownload(
+    Conversation room,
+    String url, {
+    String? name,
+  }) async => OfflineDownload.fromJson(
+    await _request(
+      'POST',
+      '/offline-downloads',
+      body: {
+        'url': url,
+        'conversationId': room.id,
+        'membershipId': room.membership,
+        if (name != null && name.isNotEmpty) 'name': name,
+      },
+    ),
+  );
+
+  Future<OfflineDownload> cancelOfflineDownload(String id) async =>
+      OfflineDownload.fromJson(
+        await _request('DELETE', '/offline-downloads/$id'),
+      );
+
+  Future<({List<OfflineDownload> items, String? next})> offlineDownloads({
+    String? before,
+    int limit = 50,
+  }) async {
+    final page = await _request(
+      'GET',
+      '/offline-downloads',
+      params: {'limit': '$limit', 'before': ?before},
+    );
+    final next = page['hasMore'] == true ? page['nextCursor'] as String? : null;
+    return (
+      items: (page['items'] as List)
+          .cast<Json>()
+          .map(OfflineDownload.fromJson)
+          .toList(),
+      next: next == before || next == '' ? null : next,
+    );
+  }
+
+  ({Uri uri, Map<String, String> headers}) xPreview(String address) {
+    final target = Uri.parse(address);
+    return (
+      uri: target.hasScheme
+          ? target
+          : server.replace(
+              path: '${server.path}${target.path}',
+              query: target.hasQuery ? target.query : null,
+            ),
+      headers: target.hasScheme ? const {} : _headers,
+    );
+  }
 
   Future<Sticker> addSticker(String sourceFileId) async {
     try {

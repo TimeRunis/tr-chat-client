@@ -2750,7 +2750,7 @@ void main() {
     },
   );
   testWidgets(
-    'profile menu previews avatar removal and requires confirmation',
+    'account info previews avatar removal and requires confirmation',
     (tester) async {
       final chat = await workspace(tester, const Size(360, 710));
       chat.repo.me = const Person(
@@ -2761,7 +2761,7 @@ void main() {
       );
       await tester.tap(find.byTooltip('账号与外观'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('头像与昵称'));
+      await tester.tap(find.text('账号信息'));
       await tester.pumpAndSettle();
       expect(find.text('更换头像'), findsOneWidget);
       await tester.tap(find.text('删除头像'));
@@ -2774,7 +2774,7 @@ void main() {
       await tester.tap(find.text('删除头像'));
       await tester.pumpAndSettle();
       expect(chat.me.avatarUrl, isNull);
-      expect(find.text('头像与昵称'), findsNothing);
+      expect(find.text('账号信息'), findsNothing);
     },
   );
   testWidgets(

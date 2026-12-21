@@ -248,8 +248,13 @@ class _PasteAction extends Action<PasteTextIntent> {
 }
 
 class AttachmentTray extends StatelessWidget {
-  const AttachmentTray({super.key, required this.media, required this.file});
-  final VoidCallback media, file;
+  const AttachmentTray({
+    super.key,
+    required this.media,
+    required this.file,
+    required this.xPost,
+  });
+  final VoidCallback media, file, xPost;
 
   @override
   Widget build(BuildContext context) {
@@ -279,7 +284,7 @@ class AttachmentTray extends StatelessWidget {
           children: [
             action('图片', LucideIcons.image, media),
             action('文件', LucideIcons.folder, file),
-            const Spacer(flex: 2),
+            action('X 链接解析', LucideIcons.link, xPost),
           ],
         ),
       ),
