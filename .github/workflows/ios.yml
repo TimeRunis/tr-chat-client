@@ -39,8 +39,10 @@ jobs:
         with:
           repository: TimeRunis/tr-flutter-ui
           ref: main
-          path: ../tr-flutter-ui
+          path: tr-flutter-ui
           persist-credentials: false
+      - name: Link sibling package for the Flutter path dependency
+        run: ln -s "$GITHUB_WORKSPACE/tr-flutter-ui" "$GITHUB_WORKSPACE/../tr-flutter-ui"
       - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4 # v2
         with:
           channel: stable
