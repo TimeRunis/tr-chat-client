@@ -78,6 +78,7 @@ void main() {
       bundle = Archive()..add(ArchiveFile.directory('TR Chat/'));
       for (final entry in [
         'tr_chat.exe',
+        'native_assets.json',
         'flutter_windows.dll',
         'sqlite3.dll',
         'data/app.so',

@@ -66,6 +66,7 @@ bool ReplaceBundle(const fs::path& stage) {
       const auto path = entry.path().lexically_relative(package);
       if (IsLink(entry.path()) || IsLink(root / path) ||
           (*path.begin() != L"data" && path != kProgram &&
+           path != L"native_assets.json" &&
            (path.has_parent_path() || path.extension() != L".dll"))) {
         return false;
       }

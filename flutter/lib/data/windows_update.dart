@@ -114,6 +114,7 @@ class WindowsUpdate {
                     !parts.hasMatch(s) || s.endsWith('.') || device.hasMatch(s),
               ) ||
           !(key == 'tr_chat.exe' ||
+              key == 'native_assets.json' ||
               key == 'data' ||
               key.startsWith('data/') ||
               !key.contains('/') && key.endsWith('.dll'))) {
