@@ -1,15 +1,16 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
 import '../../ui/zoom_image.dart';
+import '../../ui/bubble_menu.dart';
 import '../conversations/invitations.dart';
 import 'chat_avatar.dart';
+
+import '../../ui/feedback.dart';
 
 class PersonAvatar extends StatelessWidget {
   const PersonAvatar(
@@ -21,25 +22,51 @@ class PersonAvatar extends StatelessWidget {
   final Person person;
   final ChatController chat;
   final VoidCallback? onMention;
+
+  Future<void> menu(BuildContext source, Offset position) async {
+    final mention = onMention;
+    if (mention == null) return;
+    await showBubbleMenu<void>(
+      source,
+      position,
+      (choose) => [
+        (
+          label: '@${person.name}',
+          icon: LucideIcons.atSign,
+          danger: false,
+          onTap: () {
+            choose(null);
+            mention();
+          },
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Semantics(
     label: '${person.name}的头像',
-    hint: onMention == null ? '点击查看用户详情' : '点击查看用户详情，长按提及',
+    hint: onMention == null ? '点击查看用户详情' : '点击查看用户详情，长按或右键提及',
     button: true,
-    child: PanelAnchor(
-      builder: (source) => InkWell(
-        customBorder: const CircleBorder(),
-        onTap: () => UserDetails.show(source, chat, person),
-        onLongPress: onMention,
-        child: SizedBox.square(
-          dimension: 44,
-          child: Center(
-            child: ChatAvatar(
-              chat,
-              person.name,
-              person.avatarUrl,
-              size: 32,
-              userId: onMention == null ? null : person.id,
+    child: TrPanelAnchor(
+      builder: (source) => GestureDetector(
+        onSecondaryTapUp: onMention == null
+            ? null
+            : (event) => menu(source, event.globalPosition),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: () => UserDetails.show(source, chat, person),
+          onLongPress: onMention,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Center(
+              child: ChatAvatar(
+                chat,
+                person.name,
+                person.avatarUrl,
+                size: 32,
+                userId: onMention == null ? null : person.id,
+              ),
             ),
           ),
         ),
@@ -57,7 +84,7 @@ class UserDetails extends StatefulWidget {
     BuildContext context,
     ChatController chat,
     Person person,
-  ) => showPanel<void>(
+  ) => showTrPanel<void>(
     context: context,
     builder: (_) => UserDetails(chat, person),
   );
@@ -74,7 +101,7 @@ class _UserDetailsState extends State<UserDetails> {
   Future<void> remove(Timeline direct) async {
     final readOnly = direct.room.readOnly;
     final name = direct.room.title;
-    final agreed = await confirm(
+    final agreed = await showTrConfirm(
       context,
       '删除与「$name」的私聊？',
       readOnly
@@ -112,7 +139,7 @@ class _UserDetailsState extends State<UserDetails> {
         if (result.state == 'pending' && result.invitee == chat.me.id) {
           showInbox(context, chat);
         } else {
-          chat.inform(applicationStatus(result, chat.me.id));
+          showFeedback(context, applicationStatus(result, chat.me.id));
         }
       }
     } on ChatError catch (e) {
@@ -138,18 +165,18 @@ class _UserDetailsState extends State<UserDetails> {
       final readOnly = direct?.room.readOnly == true;
       final pending = chat.sentInvitations.containsValue(person.id);
       final online = chat.isOnline(person.id);
-      return PanelDialog(
+      return TrPanelDialog(
         '用户详情',
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Center(
-              child: PanelAnchor(
+              child: TrPanelAnchor(
                 builder: (anchor) => InkWell(
                   customBorder: const CircleBorder(),
                   onTap: avatar == null
                       ? null
-                      : () => showPanel<void>(
+                      : () => showTrPanel<void>(
                           context: anchor,
                           builder: (_) => _AvatarPreview(chat, avatar),
                         ),
@@ -169,7 +196,7 @@ class _UserDetailsState extends State<UserDetails> {
               ),
             ),
             const SizedBox(height: 14),
-            Text(
+            TrText(
               person.name,
               style: context.ui.title,
               textAlign: TextAlign.center,
@@ -187,7 +214,7 @@ class _UserDetailsState extends State<UserDetails> {
               style: context.ui.caption,
             ),
             const SizedBox(height: 22),
-            if (error != null) ErrorLine(error!),
+            if (error != null) TrErrorLine(error!),
             if (direct != null && !readOnly)
               FilledButton.icon(
                 icon: const Icon(LucideIcons.messageCircle, size: 18),
@@ -249,7 +276,7 @@ class _AvatarPreview extends StatefulWidget {
 class _AvatarPreviewState extends State<_AvatarPreview> {
   late var photo = widget.chat.avatar(widget.url);
   @override
-  Widget build(BuildContext context) => PanelDialog(
+  Widget build(BuildContext context) => TrPanelDialog(
     '用户头像',
     AspectRatio(
       aspectRatio: 1,
@@ -257,13 +284,13 @@ class _AvatarPreviewState extends State<_AvatarPreview> {
         future: photo,
         builder: (_, result) {
           if (result.hasError) {
-            return ErrorLine(
+            return TrErrorLine(
               '无法加载头像',
               retry: () =>
                   setState(() => photo = widget.chat.avatar(widget.url)),
             );
           }
-          if (!result.hasData) return const Busy();
+          if (!result.hasData) return const TrBusy();
           return ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: ZoomImage(
@@ -307,7 +334,7 @@ class _MentionPickerState extends State<MentionPicker> {
                 p.name.toLowerCase().contains(query),
           )
           .toList();
-      return PanelDialog(
+      return TrPanelDialog(
         '选择要 @ 的人',
         Column(
           mainAxisSize: MainAxisSize.min,
@@ -322,7 +349,7 @@ class _MentionPickerState extends State<MentionPicker> {
             ),
             const SizedBox(height: 12),
             if (candidates.isEmpty)
-              EmptyView(
+              TrEmptyView(
                 query.isEmpty ? '暂无其他成员' : '没有匹配的成员',
                 icon: LucideIcons.usersRound,
                 action: t.room.group && query.isEmpty
@@ -342,7 +369,7 @@ class _MentionPickerState extends State<MentionPicker> {
                   itemCount: candidates.length,
                   itemBuilder: (context, index) {
                     final p = candidates[index];
-                    return ListTile(
+                    return TrRow(
                       leading: ChatAvatar(
                         widget.chat,
                         p.name,
@@ -357,7 +384,6 @@ class _MentionPickerState extends State<MentionPicker> {
                       trailing: t.room.group
                           ? Text(p.roleName, style: context.ui.caption)
                           : null,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                       onTap: () => Navigator.pop(context, p),
                     );
                   },

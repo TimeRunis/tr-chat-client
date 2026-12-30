@@ -4,12 +4,14 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pub_semver/pub_semver.dart';
 
 import 'network_client.dart';
 import 'chat_api.dart';
+import 'update_proxies.dart';
 import 'windows_update.dart';
 
 const repository = 'TimeRunis/tr-chat-client';
@@ -51,9 +53,16 @@ Future<String> readInstalledVersion({
 }
 
 class AppUpdate {
-  const AppUpdate(this.current, this.tag, this.notes, this.installer);
+  const AppUpdate(
+    this.current,
+    this.tag,
+    this.notes,
+    this.installer, {
+    this.mirrors = const [],
+  });
   final String current, tag, notes;
   final Installer? installer;
+  final List<Uri> mirrors;
   Uri get page => Uri.parse('$releases/tag/$tag');
 
   static AppUpdate? parse(
@@ -61,6 +70,7 @@ class AppUpdate {
     required String platform,
     required String current,
     bool tablet = false,
+    List<Uri> mirrors = const [],
   }) {
     if (data['prerelease'] == true || data['draft'] == true) return null;
     final tag = data['tag_name'] as String;
@@ -108,32 +118,45 @@ class AppUpdate {
       );
       break;
     }
-    return AppUpdate(current, tag, data['body'] ?? '', installer);
+    return AppUpdate(
+      current,
+      tag,
+      data['body'] ?? '',
+      installer,
+      mirrors: mirrors,
+    );
   }
 }
 
 class UpdateService {
-  UpdateService(Uri? proxy, {this.readVersion = readInstalledVersion})
-    : _client =
-          Dio(
-              BaseOptions(
-                followRedirects: false,
-                connectTimeout: const Duration(seconds: 8),
-                receiveTimeout: const Duration(seconds: 20),
-                headers: {'User-Agent': 'TR-Chat-Client'},
-              ),
-            )
-            ..httpClientAdapter = IOHttpClientAdapter(
-              createHttpClient: () =>
-                  networkClient(Uri.parse(releases), proxy: proxy),
-            );
+  UpdateService(
+    Uri? proxy, {
+    this.readVersion = readInstalledVersion,
+    HttpClientAdapter? adapter,
+  }) : _client =
+           Dio(
+               BaseOptions(
+                 followRedirects: false,
+                 connectTimeout: const Duration(seconds: 8),
+                 receiveTimeout: const Duration(seconds: 20),
+                 headers: {'User-Agent': 'TR-Chat-Client'},
+               ),
+             )
+             ..httpClientAdapter =
+                 adapter ??
+                 IOHttpClientAdapter(
+                   createHttpClient: () =>
+                       networkClient(Uri.parse(releases), proxy: proxy),
+                 );
   final Dio _client;
   final Future<String> Function() readVersion;
   String? _current;
   String? get current => _current;
 
-  Future<AppUpdate?> check() async {
+  Future<AppUpdate?> check({UpdateProxies? proxies}) async {
     final installed = _current ??= await readVersion();
+    // Only mirror the package. The trusted digest must come from GitHub.
+    final sites = Platform.isIOS ? null : proxies?.resolve();
     _client.options.headers['User-Agent'] = 'TR-Chat-Client/$installed';
     final response = await _client.get<String>(
       'https://api.github.com/repos/$repository/releases/latest',
@@ -166,6 +189,7 @@ class UpdateService {
       current: installed,
       platform: Platform.operatingSystem,
       tablet: ChatApi.deviceType == 'tablet',
+      mirrors: await sites ?? const [],
     );
   }
 
@@ -176,8 +200,9 @@ class UpdateService {
   Future<File> download(
     Installer asset,
     CancelToken token,
-    void Function(double) progress,
-  ) async {
+    void Function(int received, int total) progress, {
+    List<Uri> mirrors = const [],
+  }) async {
     final root = await Directory(
       '${(await getTemporaryDirectory()).path}/tr-updates',
     ).create(recursive: true);
@@ -185,43 +210,67 @@ class UpdateService {
     final name = asset.extension == 'zip' ? 'update.zip' : 'setup.apk';
     final file = File('${dir.path}/$name');
     try {
-      var url = asset.url;
-      for (var hop = 0; hop < 4; hop++) {
-        final result = await _client.get<ResponseBody>(
-          url.toString(),
-          cancelToken: token,
-          options: Options(
-            responseType: ResponseType.stream,
-            validateStatus: (s) => [200, 302, 307].contains(s),
-          ),
-        );
-        if (result.statusCode != 200) {
-          await result.data!.stream.drain<void>();
-          url = storageUri(result.headers.value('location'));
-          if (!url.host.endsWith('.githubusercontent.com') &&
-              url.host != 'github.com') {
-            throw const FormatException();
-          }
-          continue;
+      for (final prefix in mirrors) {
+        try {
+          return await _fetch(asset, file, token, progress, prefix: prefix);
+        } on FileSystemException {
+          rethrow;
+        } on Exception {
+          if (token.isCancelled) rethrow;
+          progress(0, asset.size);
         }
-        var received = 0;
-        await result.data!.stream
-            .map<List<int>>((bytes) {
-              received += bytes.length;
-              if (received > asset.size) throw const FormatException();
-              progress(received / asset.size);
-              return bytes;
-            })
-            .pipe(file.openWrite());
-        if (!await verified(file, asset)) throw const FormatException();
-        return file;
       }
-      throw const FormatException();
+      return await _fetch(asset, file, token, progress);
     } catch (_) {
       if (await file.exists()) await file.delete();
       await dir.delete();
       rethrow;
     }
+  }
+
+  Future<File> _fetch(
+    Installer asset,
+    File file,
+    CancelToken token,
+    void Function(int received, int total) progress, {
+    Uri? prefix,
+  }) async {
+    var url = prefix == null ? asset.url : Uri.parse('$prefix${asset.url}');
+    for (var hop = 0; hop < 4; hop++) {
+      if (token.isCancelled) throw token.cancelError!;
+      final result = await _client.get<ResponseBody>(
+        url.toString(),
+        cancelToken: token,
+        options: Options(
+          responseType: ResponseType.stream,
+          validateStatus: (s) => [200, 301, 302, 303, 307, 308].contains(s),
+        ),
+      );
+      if (result.statusCode != 200) {
+        await result.data!.stream.drain<void>();
+        final location = result.headers.value('location');
+        if (location == null) throw const FormatException();
+        url = storageUri(url.resolve(location).toString());
+        if (!url.host.endsWith('.githubusercontent.com') &&
+            url.host != 'github.com' &&
+            url.origin != prefix?.origin) {
+          throw const FormatException();
+        }
+        continue;
+      }
+      var received = 0;
+      await result.data!.stream
+          .map<List<int>>((bytes) {
+            received += bytes.length;
+            if (received > asset.size) throw const FormatException();
+            progress(received, asset.size);
+            return bytes;
+          })
+          .pipe(file.openWrite());
+      if (!await verified(file, asset)) throw const FormatException();
+      return file;
+    }
+    throw const FormatException();
   }
 
   Future<bool> install(File file, Installer asset, CancelToken token) async {
@@ -236,4 +285,148 @@ class UpdateService {
   }
 
   void close() => _client.close(force: true);
+}
+
+typedef UpdateFetcher = Future<File> Function(
+  CancelToken token,
+  void Function(int received, int total) progress,
+);
+
+/// Keeps update downloads alive while the update dialog is dismissed.
+///
+/// The task is owned by the app process and intentionally does not start an
+/// Android foreground service or create a persistent notification.
+class UpdateDownloadTask extends ChangeNotifier {
+  UpdateDownloadTask({DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
+
+  static final shared = UpdateDownloadTask();
+
+  final DateTime Function() _clock;
+  Installer? _asset;
+  Future<File>? _flight;
+  CancelToken? _token;
+  DateTime? _sampledAt;
+  int _sampledBytes = 0;
+  int received = 0;
+  int total = 0;
+  double? bytesPerSecond;
+  File? file;
+  Object? error;
+  bool downloading = false;
+
+  int get percent => total <= 0 ? 0 : (received * 100 ~/ total).clamp(0, 100);
+
+  Future<File> download(Installer asset, UpdateFetcher fetch) async {
+    final current = _asset;
+    if (current?.hash == asset.hash) {
+      final completed = file;
+      if (completed != null && await completed.exists()) return completed;
+      if (_flight case final running?) return running;
+    } else if (downloading) {
+      throw StateError('An update download is already running');
+    }
+    if (file != null) await clearCompleted();
+
+    _asset = asset;
+    file = null;
+    received = 0;
+    total = asset.size;
+    bytesPerSecond = null;
+    error = null;
+    _sampledAt = _clock();
+    _sampledBytes = 0;
+    final token = CancelToken();
+    _token = token;
+    downloading = true;
+    notifyListeners();
+
+    late final Future<File> flight;
+    flight = _run(asset, token, fetch);
+    _flight = flight;
+    return flight;
+  }
+
+  Future<File> _run(
+    Installer asset,
+    CancelToken token,
+    UpdateFetcher fetch,
+  ) async {
+    try {
+      final downloaded = await fetch(token, report);
+      if (token.isCancelled) throw token.cancelError!;
+      file = downloaded;
+      received = total = asset.size;
+      error = null;
+      return downloaded;
+    } catch (cause) {
+      error = cause;
+      rethrow;
+    } finally {
+      if (identical(_token, token)) {
+        downloading = false;
+        _token = null;
+        _flight = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  void report(int value, int expected) {
+    final now = _clock();
+    if (value <= 0) {
+      received = 0;
+      total = expected;
+      bytesPerSecond = null;
+      _sampledAt = now;
+      _sampledBytes = 0;
+      notifyListeners();
+      return;
+    }
+    final elapsed = _sampledAt == null
+        ? 0
+        : now.difference(_sampledAt!).inMicroseconds /
+              Duration.microsecondsPerSecond;
+    received = value.clamp(0, expected);
+    total = expected;
+    if (elapsed == 0) {
+      _sampledAt = now;
+      _sampledBytes = received;
+      return;
+    }
+    if (elapsed >= .25) {
+      final instantaneous = (received - _sampledBytes) / elapsed;
+      bytesPerSecond = bytesPerSecond == null
+          ? instantaneous
+          : bytesPerSecond! * .65 + instantaneous * .35;
+      _sampledAt = now;
+      _sampledBytes = received;
+      notifyListeners();
+    }
+  }
+
+  void cancel() => _token?.cancel('Update download cancelled');
+
+  Future<void> clearCompleted() async {
+    if (downloading) return;
+    final previous = file;
+    file = null;
+    _asset = null;
+    error = null;
+    bytesPerSecond = null;
+    received = total = 0;
+    notifyListeners();
+    if (previous != null) {
+      if (previous.path.endsWith('.zip')) {
+        await WindowsUpdate.discardDownload(previous);
+      } else {
+        try {
+          await previous.delete();
+          await previous.parent.delete();
+        } on FileSystemException {
+          // The platform installer may still be reading the APK.
+        }
+      }
+    }
+  }
 }

@@ -12,7 +12,7 @@ class MessageCache extends CacheDatabase {
   MessageCache(Directory root) : super(root, 'messages.sqlite');
   @override
   void initialize(Database db) {
-    db.execute('''
+    db.execute(r'''
         CREATE TABLE IF NOT EXISTS messages (
           room TEXT NOT NULL,
           membership TEXT NOT NULL,
@@ -20,6 +20,9 @@ class MessageCache extends CacheDatabase {
           payload TEXT NOT NULL,
           PRIMARY KEY (room, membership, seq)
         ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS messages_reply_target
+          ON messages(room,membership,json_extract(payload,'$.replyTo.messageId'))
+          WHERE instr(payload,'"replyTo":')>0 AND json_valid(payload);
         CREATE TABLE IF NOT EXISTS change_progress (
           room TEXT NOT NULL, membership TEXT NOT NULL, completed INTEGER NOT NULL,
           PRIMARY KEY(room, membership)
@@ -123,6 +126,29 @@ class MessageCache extends CacheDatabase {
     return result;
   });
 
+  List<Message> unreadReplies(Conversation room, String userId) => access(
+    <Message>[],
+    (db) {
+      final result = <Message>[];
+      for (final row in db.select(
+        r'''
+      SELECT seq, payload FROM messages WHERE room=? AND membership=? AND seq>=? AND seq>?
+      AND json_extract(payload,'$.replyTo.sender')=?
+      AND json_extract(payload,'$.sender')<>?
+    ''',
+        [room.id, room.membership, room.visibleFrom, room.read, userId, userId],
+      )) {
+        try {
+          final m = Message.fromJson(jsonDecode(row['payload']));
+          if (m.roomId == room.id && m.seq == row['seq']) result.add(m);
+        } on Object {
+          // Normal history sync can refill damaged rows.
+        }
+      }
+      return result;
+    },
+  );
+
   int completed(Conversation room) => access<int>(0, (db) {
     final row = db.select(
       'SELECT completed FROM change_progress WHERE room=? AND membership=?',
@@ -150,6 +176,10 @@ class MessageCache extends CacheDatabase {
           COALESCE(CAST(json_extract(messages.payload,'$.changeSeq') AS INTEGER),0) <
           CAST(json_extract(excluded.payload,'$.changeSeq') AS INTEGER)
           OR (json_extract(messages.payload,'$.changeSeq') = json_extract(excluded.payload,'$.changeSeq')
+            AND json_extract(messages.payload,'$.type') <> 'recalled'
+            AND COALESCE(CAST(json_extract(messages.payload,'$.replyTo.changeSeq') AS INTEGER),-1)
+              < CAST(json_extract(excluded.payload,'$.replyTo.changeSeq') AS INTEGER))
+          OR (json_extract(messages.payload,'$.changeSeq') = json_extract(excluded.payload,'$.changeSeq')
             AND json_extract(messages.payload,'$.file.fileId') = json_extract(excluded.payload,'$.file.fileId')
             AND json_extract(excluded.payload,'$.file.sha256') IS NOT NULL
             AND (json_extract(messages.payload,'$.file.sha256') IS NULL OR
@@ -160,9 +190,35 @@ class MessageCache extends CacheDatabase {
         ''');
       try {
         db.execute('BEGIN');
-        for (final m in items) {
+        for (var m in items) {
           if (m.roomId == room.id && m.seq >= room.visibleFrom) {
+            if (m.replyTo case final quote?) {
+              final original = read(room, quote.seq, quote.seq)[quote.seq];
+              m = m.withReply(
+                quote.seq < room.localFrom ? null : quote.refreshed(original),
+              );
+            }
             insert.execute([room.id, room.membership, m.seq, jsonEncode(m)]);
+            if (m.changeSeq > 0 && db.updatedRows > 0) {
+              // An edit/recall only advances the original's changeSeq. Update
+              // all cached quotes in this membership in the same transaction.
+              db.execute(
+                r'''
+                UPDATE messages SET payload=json_set(payload,'$.replyTo',json(?))
+                WHERE room=? AND membership=?
+                  AND instr(payload,'"replyTo":')>0 AND json_valid(payload)
+                  AND json_extract(payload,'$.replyTo.messageId')=?
+                  AND CAST(json_extract(payload,'$.replyTo.changeSeq') AS INTEGER)<?
+              ''',
+                [
+                  jsonEncode(ReplyPreview.fromMessage(m)),
+                  room.id,
+                  room.membership,
+                  m.id,
+                  m.changeSeq,
+                ],
+              );
+            }
           }
         }
         db.execute('COMMIT');

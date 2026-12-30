@@ -1,9 +1,7 @@
 import 'dart:async';
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
-
-import 'theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 /// Takes up a row above the workspace so the composer and tabs stay usable.
 class MessageBanner extends StatefulWidget {
@@ -42,25 +40,22 @@ class _MessageBannerState extends State<MessageBanner> {
     color: context.ui.selected,
     child: Row(
       children: [
-        const SizedBox(width: 14),
-        const Icon(LucideIcons.messageCircle, size: 18),
-        const SizedBox(width: 10),
+        SizedBox(width: context.trAdaptive.space(14)),
+        const TrIcon(LucideIcons.messageCircle, size: 18),
+        SizedBox(width: context.trAdaptive.space(10)),
         Expanded(
-          child: Text(
+          child: TrText(
             widget.title.isEmpty
                 ? widget.body
                 : '${widget.title}  ${widget.body}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            autoContrast: false,
           ),
         ),
         if (widget.onOpen != null)
           TextButton(onPressed: widget.onOpen, child: const Text('查看')),
-        IconButton(
-          tooltip: '关闭提醒',
-          icon: const Icon(LucideIcons.x, size: 17),
-          onPressed: widget.onClose,
-        ),
+        TrToolButton(LucideIcons.x, '关闭提醒', widget.onClose, size: 17),
       ],
     ),
   );

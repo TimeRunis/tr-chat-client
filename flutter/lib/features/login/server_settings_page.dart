@@ -1,13 +1,11 @@
 import 'dart:async';
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/session_controller.dart';
 import '../../domain/network_settings.dart';
 import '../../domain/registration.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
 
 class ServerSettingsPage extends StatefulWidget {
   const ServerSettingsPage(this.session, {super.key});
@@ -178,7 +176,7 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(title, style: ui.title),
+            TrText(title, style: ui.title),
             const SizedBox(height: 4),
             Text(subtitle, style: ui.caption),
             const SizedBox(height: 16),
@@ -212,7 +210,7 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
     final busy = testing || saving;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('服务器设置'),
+        title: const TrText('服务器设置'),
         backgroundColor: ui.canvas,
         actions: [
           TextButton(onPressed: busy ? null : _save, child: const Text('保存')),
@@ -345,7 +343,7 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                   OutlinedButton.icon(
                     onPressed: busy ? null : _test,
                     icon: testing
-                        ? const Busy(size: 16)
+                        ? const TrBusy(size: 16)
                         : const Icon(LucideIcons.plugZap, size: 17),
                     label: Text(testing ? '正在测试连接' : '测试连接'),
                   ),

@@ -1,12 +1,9 @@
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/appearance.dart';
 import '../../ui/chat_colors.dart';
-import '../../ui/controls.dart';
-import '../../ui/color_picker.dart';
-import '../../ui/theme.dart';
 
 class AppearancePage extends StatefulWidget {
   const AppearancePage(this.appearance, {super.key});
@@ -52,7 +49,7 @@ class _AppearancePageState extends State<AppearancePage> {
     ChatColor slot,
     Color current,
   ) async {
-    final value = await showPanel<Color>(
+    final value = await showTrPanel<Color>(
       context: source,
       builder: (_) => _Picker(slot.label, current),
     );
@@ -69,18 +66,16 @@ class _AppearancePageState extends State<AppearancePage> {
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: context.ui.line),
       ),
-      padding: const EdgeInsets.all(18),
-      child: Column(
+      child: TrColumn(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final (mine, text) in [(false, '明天一起去看展吗？'), (true, '好啊，十点见！')])
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Align(
-                alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-                child: TextBubble(
-                  mine: mine,
-                  builder: (style) => Text(text, style: style),
-                ),
+            Align(
+              alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+              child: TextBubble(
+                mine: mine,
+                builder: (style) => Text(text, style: style),
               ),
             ),
           Container(
@@ -121,7 +116,7 @@ class _AppearancePageState extends State<AppearancePage> {
         actions: [
           TextButton(
             onPressed: saving ? null : save,
-            child: saving ? const Busy() : const Text('保存'),
+            child: saving ? const TrBusy() : const Text('保存'),
           ),
           const SizedBox(width: 8),
         ],
@@ -131,125 +126,137 @@ class _AppearancePageState extends State<AppearancePage> {
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-              children: [
-                Text('主题', style: context.ui.title),
-                const SizedBox(height: 8),
-                Tabs(
-                  const ['跟随系统', '浅色', '深色', '自定义预设'],
-                  choices.indexOf(choice),
-                  (index) {
-                    if (!saving) setState(() => choice = choices[index]);
-                  },
-                ),
-                const SizedBox(height: 16),
-                Theme(
-                  data: chatTheme(preset, colors),
-                  child: ChatColors(
-                    values: Map.of(colors),
-                    preset: preset,
-                    child: Builder(
-                      builder: (sample) {
-                        return Column(
-                          children: [
-                            Container(
-                              decoration: BoxDecoration(
-                                color: sample.ui.panel,
-                                borderRadius: BorderRadius.circular(22),
-                              ),
-                              padding: const EdgeInsets.fromLTRB(6, 10, 6, 6),
-                              child: Column(
-                                children: [
-                                  Row(
-                                    children: [
-                                      const SizedBox(width: 10),
-                                      Icon(
-                                        LucideIcons.messagesSquare,
-                                        size: 16,
-                                        color: sample.accent,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        choice == 'system'
-                                            ? '外观预览 · 当前为${preset == 'dark' ? '深色' : '浅色'}'
-                                            : '外观预览',
-                                        style: sample.ui.caption.copyWith(
-                                          color: sample.ui.ink,
-                                        ),
-                                      ),
-                                    ],
+            child: SingleChildScrollView(
+              child: TrColumn(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('主题', style: context.ui.title),
+                  TrTabs(
+                    const ['跟随系统', '浅色', '深色', '自定义预设'],
+                    choices.indexOf(choice),
+                    (index) {
+                      if (!saving) setState(() => choice = choices[index]);
+                    },
+                  ),
+                  Theme(
+                    data: chatTheme(preset, colors),
+                    child: ChatColors(
+                      values: Map.of(colors),
+                      preset: preset,
+                      child: Builder(
+                        builder: (sample) {
+                          return TrColumn(
+                            padding: EdgeInsets.zero,
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: sample.ui.panel,
+                                  borderRadius: BorderRadius.circular(22),
+                                ),
+                                child: TrColumn(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    6,
+                                    10,
+                                    6,
+                                    6,
                                   ),
-                                  const SizedBox(height: 10),
-                                  preview(sample),
-                                ],
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const SizedBox(width: 10),
+                                        Icon(
+                                          LucideIcons.messagesSquare,
+                                          size: 16,
+                                          color: sample.accent,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          choice == 'system'
+                                              ? '外观预览 · 当前为${preset == 'dark' ? '深色' : '浅色'}'
+                                              : '外观预览',
+                                          style: sample.ui.caption.copyWith(
+                                            color: sample.ui.ink,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    preview(sample),
+                                  ],
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 14),
-                            Theme(
-                              data: Theme.of(context),
-                              child: Column(
-                                children: [
-                                  for (final role in ChatColor.values)
-                                    PanelAnchor(
-                                      builder: (source) => ListTile(
-                                        onTap: saving
-                                            ? null
-                                            : () => edit(
-                                                source,
-                                                preset,
-                                                role,
-                                                sample.chatColor(role),
+                              Theme(
+                                data: Theme.of(context),
+                                child: TrColumn(
+                                  padding: EdgeInsets.zero,
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    for (final role in ChatColor.values)
+                                      TrPanelAnchor(
+                                        builder: (source) => TrRow(
+                                          onTap: saving
+                                              ? null
+                                              : () => edit(
+                                                  source,
+                                                  preset,
+                                                  role,
+                                                  sample.chatColor(role),
+                                                ),
+                                          leading: _Swatch(
+                                            sample.chatColor(role),
+                                          ),
+                                          title: Text(
+                                            role.label,
+                                            style: const TextStyle(
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                          trailing: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                '#${_hex(sample.chatColor(role))}',
+                                                style: context.ui.caption,
                                               ),
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                            ),
-                                        leading: _Swatch(
-                                          sample.chatColor(role),
-                                        ),
-                                        title: Text(
-                                          role.label,
-                                          style: const TextStyle(fontSize: 15),
-                                        ),
-                                        trailing: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              '#${_hex(sample.chatColor(role))}',
-                                              style: context.ui.caption,
-                                            ),
-                                            const SizedBox(width: 10),
-                                            const Icon(
-                                              LucideIcons.chevronRight,
-                                              size: 16,
-                                            ),
-                                          ],
+                                              const SizedBox(width: 10),
+                                              const Icon(
+                                                LucideIcons.chevronRight,
+                                                size: 16,
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
-                        );
-                      },
+                            ],
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
-                const Divider(),
-                if (error != null) ErrorLine(error!),
-                TextButton(
-                  onPressed: saving
-                      ? null
-                      : () => setState(() {
-                          for (final slot in ChatColor.values) {
-                            colors.remove(slot.key(preset));
-                          }
-                        }),
-                  child: const Text('恢复当前配色默认值'),
-                ),
-              ],
+                  const TrDivider(spacing: 0),
+                  if (error != null) TrErrorLine(error!),
+                  TextButton(
+                    onPressed: saving
+                        ? null
+                        : () => setState(() {
+                            for (final slot in ChatColor.values) {
+                              colors.remove(slot.key(preset));
+                            }
+                          }),
+                    child: const Text('恢复当前配色默认值'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -303,12 +310,12 @@ class _PickerState extends State<_Picker> {
   }
 
   @override
-  Widget build(BuildContext context) => PanelDialog(
+  Widget build(BuildContext context) => TrPanelDialog(
     widget.label,
     Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ColorPicker(value: hsv, onChanged: update),
+        TrColorPicker(value: hsv, onChanged: update),
         const SizedBox(height: 8),
         Wrap(
           alignment: WrapAlignment.center,

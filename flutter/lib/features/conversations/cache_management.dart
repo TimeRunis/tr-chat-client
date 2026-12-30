@@ -1,11 +1,11 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../data/attachment_cache.dart';
 import '../../data/account_caches.dart';
-import '../../ui/controls.dart';
 import '../../ui/file_card.dart';
-import '../../ui/theme.dart';
+
+import '../../ui/feedback.dart';
 
 class CacheManagement extends StatefulWidget {
   const CacheManagement(this.cache, {super.key, this.accounts})
@@ -80,8 +80,7 @@ class _CacheManagementState extends State<CacheManagement> {
     if (mounted) {
       setState(() => busy = false);
       if (clear && error == null) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('已清理所选缓存')));
+        showFeedback(context, '已清理所选缓存');
       }
     }
   }
@@ -91,7 +90,7 @@ class _CacheManagementState extends State<CacheManagement> {
         .where(selected.contains)
         .map((k) => labels[k])
         .join('、');
-    final ok = await confirm(
+    final ok = await showTrConfirm(
       context,
       '清理 ${readableSize(amount)} 缓存？',
       '将清理$scopeName的$names缓存。${scope == null ? '' : '\n${scope!.server}\n'}服务器上的记录会保留，离线时将无法再查看已清理的内容。',
@@ -105,9 +104,9 @@ class _CacheManagementState extends State<CacheManagement> {
     final ui = context.ui;
     return Scaffold(
       appBar: AppBar(
-        title: Text('缓存管理', style: ui.title),
+        title: TrText('缓存管理', style: ui.title),
         actions: [
-          ToolButton(LucideIcons.refreshCw, '刷新缓存占用', busy ? null : refresh),
+          TrToolButton(LucideIcons.refreshCw, '刷新缓存占用', busy ? null : refresh),
           const SizedBox(width: 8),
         ],
       ),
@@ -117,7 +116,7 @@ class _CacheManagementState extends State<CacheManagement> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
             child: busy && usage.isEmpty
-                ? const Busy()
+                ? const TrBusy()
                 : ListView(
                     padding: const EdgeInsets.fromLTRB(22, 28, 22, 24),
                     children: [
@@ -163,15 +162,14 @@ class _CacheManagementState extends State<CacheManagement> {
                               child: Text('本机全部账号'),
                             ),
                           ],
-                          child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(
+                          child: TrRow(
+                            title: TrText(
                               scopeName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: ui.title,
                             ),
-                            subtitle: Text(
+                            subtitle: TrText(
                               scope?.server ??
                                   '共 ${accounts.accounts.length} 个账号',
                               maxLines: 1,
@@ -187,12 +185,12 @@ class _CacheManagementState extends State<CacheManagement> {
                           ),
                         )
                       else
-                        Text(
+                        TrText(
                           '当前账号的本机缓存',
                           style: ui.caption.copyWith(fontSize: 14),
                         ),
                       const SizedBox(height: 4),
-                      Text(
+                      TrText(
                         readableSize(total),
                         style: ui.heading.copyWith(fontSize: 34),
                       ),
@@ -222,7 +220,7 @@ class _CacheManagementState extends State<CacheManagement> {
                       const SizedBox(height: 26),
                       Row(
                         children: [
-                          Expanded(child: Text('选择清理内容', style: ui.title)),
+                          Expanded(child: TrText('选择清理内容', style: ui.title)),
                           TextButton(
                             onPressed: busy || usage.isEmpty
                                 ? null
@@ -253,7 +251,7 @@ class _CacheManagementState extends State<CacheManagement> {
                           title: Row(
                             children: [
                               Expanded(child: Text(labels[kind]!)),
-                              Text(
+                              TrText(
                                 readableSize(usage[kind] ?? 0),
                                 style: ui.caption.copyWith(fontSize: 14),
                               ),
@@ -271,16 +269,16 @@ class _CacheManagementState extends State<CacheManagement> {
                         ),
                       const Divider(),
                       const SizedBox(height: 16),
-                      Text(
+                      TrText(
                         '仅清理所选账号的本机副本。服务器记录、待发消息、相册原件和另存的文件都会保留。',
                         style: ui.caption.copyWith(fontSize: 13, height: 1.6),
                       ),
-                      if (error != null) ErrorLine(error!, retry: refresh),
+                      if (error != null) TrErrorLine(error!, retry: refresh),
                       const SizedBox(height: 24),
                       FilledButton(
                         onPressed: busy || amount == 0 ? null : clean,
                         child: busy
-                            ? const Busy()
+                            ? const TrBusy()
                             : Text(
                                 amount == 0
                                     ? '清理缓存'

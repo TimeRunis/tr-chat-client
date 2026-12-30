@@ -1,16 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:dio/dio.dart' show CancelToken;
+import 'package:dio/dio.dart' show CancelToken, DioException, DioExceptionType;
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../application/update_schedule.dart';
 import '../data/app_update.dart';
 import '../data/windows_update.dart';
+import '../domain/file_size.dart';
 import '../ui/file_card.dart';
-import '../ui/theme.dart';
-import '../ui/motion.dart';
 
 class UpdateCheck extends StatefulWidget {
   const UpdateCheck({
@@ -86,7 +86,7 @@ class _UpdateCheckState extends State<UpdateCheck> with WidgetsBindingObserver {
     checking = true;
     final client = UpdateService(widget.proxy, readVersion: widget.readVersion);
     try {
-      final update = await client.check();
+      final update = await client.check(proxies: widget.schedule.proxies);
       if (!mounted ||
           !foreground ||
           widget.schedule.remaining(DateTime.now()) != Duration.zero ||
@@ -123,20 +123,28 @@ class UpdateDialog extends StatefulWidget {
     super.key,
     this.schedule,
     this.readVersion = readInstalledVersion,
+    this.downloadTask,
   });
   final Uri? proxy;
   final AppUpdate? release;
   final UpdateSchedule? schedule;
   final Future<String> Function() readVersion;
+  final UpdateDownloadTask? downloadTask;
   static Future<void> show(
     BuildContext context,
     Uri? proxy, {
     AppUpdate? release,
     UpdateSchedule? schedule,
+    UpdateDownloadTask? downloadTask,
   }) => showDialog<void>(
     context: context,
     animationStyle: context.dialogMotion,
-    builder: (_) => UpdateDialog(proxy, release, schedule: schedule),
+    builder: (_) => UpdateDialog(
+      proxy,
+      release,
+      schedule: schedule,
+      downloadTask: downloadTask,
+    ),
   );
   @override
   State<UpdateDialog> createState() => _UpdateDialogState();
@@ -148,17 +156,22 @@ class _UpdateDialogState extends State<UpdateDialog> {
     readVersion: widget.readVersion,
   );
   late AppUpdate? release = widget.release;
-  final token = CancelToken();
   File? file;
   bool get portable => release?.installer?.extension == 'zip';
+  UpdateDownloadTask get task =>
+      widget.downloadTask ?? UpdateDownloadTask.shared;
   bool busy = false;
-  double? progress;
   String? error;
 
   @override
   void initState() {
     super.initState();
+    task.addListener(changed);
     if (release == null) check();
+  }
+
+  void changed() {
+    if (mounted) setState(() {});
   }
 
   Future<void> check() async {
@@ -167,7 +180,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
       error = null;
     });
     try {
-      release = await service.check();
+      release = await service.check(proxies: widget.schedule?.proxies);
       if (mounted) await widget.schedule?.recordSuccess();
     } on VersionUnavailable {
       error = '无法读取当前版本，暂时无法检查更新。';
@@ -193,17 +206,23 @@ class _UpdateDialogState extends State<UpdateDialog> {
           throw const FormatException();
         }
       } else {
-        file ??= await service.download(asset, token, (value) {
-          if (mounted && value - (progress ?? -1) >= .01) {
-            setState(() => progress = value);
-          }
-        });
-        if (!mounted || token.isCancelled) {
-          if (portable) await WindowsUpdate.discardDownload(file!);
-          return;
-        }
-        if (portable) setState(() => progress = null);
-        if (!await service.install(file!, asset, token)) {
+        file =
+            task.file ??
+            await task.download(asset, (token, progress) async {
+              final downloader = UpdateService(widget.proxy);
+              try {
+                return await downloader.download(
+                  asset,
+                  token,
+                  progress,
+                  mirrors: release!.mirrors,
+                );
+              } finally {
+                downloader.close();
+              }
+            });
+        if (!mounted) return;
+        if (!await service.install(file!, asset, CancelToken())) {
           error = '请允许 TR Chat 安装应用，返回后点「继续安装」。';
           return;
         }
@@ -218,14 +237,20 @@ class _UpdateDialogState extends State<UpdateDialog> {
     } catch (_) {
       if (portable && file != null) {
         await WindowsUpdate.discardDownload(file!);
+        await task.clearCompleted();
         file = null;
       }
-      error = asset == null ? '无法打开发布页。' : '更新未完成，请重试或前往发布页下载。';
+      error =
+          task.error is DioException &&
+              (task.error! as DioException).type == DioExceptionType.cancel
+          ? null
+          : asset == null
+          ? '无法打开发布页。'
+          : '更新未完成，请重试或前往发布页下载。';
     } finally {
       if (mounted) {
         setState(() {
           busy = false;
-          progress = null;
         });
       }
     }
@@ -233,8 +258,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   @override
   void dispose() {
-    token.cancel();
-    if (portable && file != null) WindowsUpdate.discardDownload(file!);
+    task.removeListener(changed);
     service.close();
     super.dispose();
   }
@@ -244,6 +268,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     final latest = release;
     final current = latest?.current ?? service.current;
     final asset = latest?.installer;
+    final downloading = task.downloading;
     return AlertDialog(
       scrollable: true,
       title: Text(
@@ -269,18 +294,27 @@ class _UpdateDialogState extends State<UpdateDialog> {
                 '${portable ? "ZIP 压缩包" : "安装包"} ${readableSize(asset.size)} · 下载后校验 SHA-256',
                 style: context.ui.caption,
               ),
-              if (portable) ...[
+              if (portable && !downloading) ...[
                 const SizedBox(height: 8),
                 Text(
-                  busy && file != null
+                  busy && (file ?? task.file) != null
                       ? '正在校验并解压更新…'
                       : '解压完成后将自动重启 TR Chat。请先关闭其他窗口。',
                 ),
               ],
             ],
-            if (busy) ...[
+            if (downloading) ...[
+              const SizedBox(height: 10),
+              Text(
+                '${task.percent}% · ${task.bytesPerSecond == null ? "正在连接" : "${readableSize(task.bytesPerSecond!.round())}/s"}',
+                style: context.ui.caption,
+              ),
+            ],
+            if (busy || downloading) ...[
               const SizedBox(height: 12),
-              LinearProgressIndicator(value: progress),
+              LinearProgressIndicator(
+                value: downloading ? task.percent / 100 : null,
+              ),
             ],
             if (error != null)
               Text(error!, style: TextStyle(color: context.ui.danger)),
@@ -288,19 +322,23 @@ class _UpdateDialogState extends State<UpdateDialog> {
         ),
       ),
       actions: [
+        if (downloading)
+          TextButton(onPressed: task.cancel, child: const Text('取消下载')),
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: busy && !downloading ? null : () => Navigator.pop(context),
           child: Text(
-            busy
-                ? '取消'
+            downloading
+                ? '后台下载'
+                : busy
+                ? '处理中'
                 : latest == null
                 ? '关闭'
                 : '稍后',
           ),
         ),
-        if (!busy && error != null && latest == null)
+        if (!busy && !downloading && error != null && latest == null)
           TextButton(onPressed: check, child: const Text('重试')),
-        if (!busy && error != null && asset != null)
+        if (!busy && !downloading && error != null && asset != null)
           TextButton(
             onPressed: () async {
               try {
@@ -314,7 +352,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
             },
             child: const Text('发布页'),
           ),
-        if (!busy && (latest != null || error != null))
+        if (!busy && !downloading && (latest != null || error != null))
           FilledButton(
             onPressed: update,
             child: Text(
@@ -322,7 +360,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   ? '前往发布页'
                   : portable
                   ? (error == null ? '下载并解压' : '重试更新')
-                  : file == null
+                  : file == null && task.file == null
                   ? '下载并安装'
                   : '继续安装',
             ),

@@ -1,11 +1,19 @@
 import 'package:flutter/foundation.dart';
 
 import '../data/device_store.dart';
+import '../data/update_proxies.dart';
+import '../domain/network_settings.dart';
 
 /// The update interval belongs to the installation and survives account changes.
 class UpdateSchedule extends ChangeNotifier {
-  UpdateSchedule(this.store);
+  UpdateSchedule(this.store, {this.network});
   final DeviceStore store;
+  final NetworkSettings Function()? network;
+  UpdateProxies? get proxies {
+    final connection = network?.call();
+    return connection == null ? null : UpdateProxies(store, connection);
+  }
+
   static const _interval = 'update.days';
   static const _checked = 'update.checked';
   static const maxDays = 365;

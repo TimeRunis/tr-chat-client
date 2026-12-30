@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:unorm_dart/unorm_dart.dart' as unicode;
 
+import '../domain/registration.dart';
 import 'device_store.dart';
 
 /// The OS releases file locks even if the process exits without signing out.
@@ -13,12 +13,13 @@ import 'device_store.dart';
 class WindowsSessions {
   WindowsSessions({this.directory = getApplicationSupportDirectory});
   final Future<Directory> Function() directory;
-  late final _root = directory();
+  Directory? _root;
   RandomAccessFile? _primary, _account;
   bool get primary => _primary != null;
 
   Future<RandomAccessFile?> _claim(String name) async {
-    final file = File(p.join((await _root).path, '$name.lock'));
+    final root = _root ??= await directory();
+    final file = File(p.join(root.path, '$name.lock'));
     final handle = file.openSync(mode: FileMode.append);
     try {
       handle.lockSync(FileLock.exclusive, 0, 1);
@@ -36,9 +37,7 @@ class WindowsSessions {
   }
 
   Future<bool> claimAccount(Uri server, String account) async {
-    final normalized = unicode
-        .nfc(account.trim())
-        .replaceAllMapped(RegExp('[A-Z]'), (m) => m[0]!.toLowerCase());
+    final normalized = accountKey(account);
     final key = sha256.convert(
       utf8.encode(jsonEncode([server.toString(), normalized])),
     );
@@ -78,6 +77,10 @@ class WindowsStore implements DeviceStore {
 
   @override
   Future<String?> read(String key) => _locked(() => inner.read(key));
+
+  // A login history update must hold the same lock across read and write.
+  Future<void> edit(Future<void> Function(DeviceStore store) action) =>
+      _locked(() => action(inner));
 
   @override
   Future<void> write(String key, String? value) =>

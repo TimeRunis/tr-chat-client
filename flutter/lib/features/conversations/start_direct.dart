@@ -1,13 +1,13 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
 import '../chat/chat_avatar.dart';
 import 'invitations.dart';
+
+import '../../ui/feedback.dart';
 
 class StartDirect extends StatefulWidget {
   const StartDirect(this.chat, {super.key});
@@ -62,7 +62,7 @@ class _StartDirectState extends State<StartDirect> {
         );
         if (!mounted) return;
         if (invitation != null) {
-          chat.inform(applicationStatus(invitation, chat.me.id));
+          showFeedback(context, applicationStatus(invitation, chat.me.id));
         }
       }
       if (mounted) Navigator.pop(context);
@@ -88,7 +88,9 @@ class _StartDirectState extends State<StartDirect> {
           !joined &&
           person != null &&
           widget.chat.sentInvitations.containsValue(person.id);
-      return Column(
+      return TrColumn(
+        padding: EdgeInsets.zero,
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TextField(
@@ -108,10 +110,8 @@ class _StartDirectState extends State<StartDirect> {
               prefixIcon: Icon(LucideIcons.search, size: 18),
             ),
           ),
-          if (person != null) ...[
-            const SizedBox(height: 16),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
+          if (person != null)
+            TrRow(
               leading: ChatAvatar(
                 widget.chat,
                 person.name,
@@ -123,13 +123,14 @@ class _StartDirectState extends State<StartDirect> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              subtitle: Text('用户 ID  ${person.id}', style: context.ui.caption),
+              subtitle: TrText(
+                '用户 ID  ${person.id}',
+                style: context.ui.caption,
+              ),
             ),
-          ],
-          if (error != null) ErrorLine(error!),
-          const SizedBox(height: 16),
+          if (error != null) TrErrorLine(error!),
           if (pending)
-            Text('已提交私聊申请，等待对方确认', style: context.ui.caption)
+            TrText('已提交私聊申请，等待对方确认', style: context.ui.caption)
           else
             FilledButton(
               onPressed: busy
@@ -138,7 +139,7 @@ class _StartDirectState extends State<StartDirect> {
                   ? lookup
                   : () => confirm(person),
               child: busy
-                  ? const Busy()
+                  ? const TrBusy()
                   : Text(
                       person == null
                           ? '查找用户'

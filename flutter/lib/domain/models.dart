@@ -247,6 +247,83 @@ class Person {
   };
 }
 
+/// One level only. A reply never embeds the target's own reply or timestamp.
+class ReplyPreview {
+  const ReplyPreview(
+    this.id,
+    this.seq,
+    this.sender,
+    this.changeSeq,
+    this.text, {
+    this.file,
+    this.truncated = false,
+    this.recalled = false,
+  });
+  final String id, sender, text;
+  final int seq, changeSeq;
+  final Attachment? file;
+  final bool truncated, recalled;
+
+  String get preview =>
+      recalled ? '[消息已撤回]' : file?.preview ?? (truncated ? '$text…' : text);
+
+  factory ReplyPreview.fromMessage(Message message) {
+    final runes = message.recalled
+        ? <int>[]
+        : message.text.runes.take(201).toList();
+    return ReplyPreview(
+      message.id,
+      message.seq,
+      message.sender,
+      message.changeSeq,
+      String.fromCharCodes(runes.take(200)),
+      file: message.recalled ? null : message.file,
+      truncated: runes.length > 200,
+      recalled: message.recalled,
+    );
+  }
+
+  factory ReplyPreview.fromJson(Json j) {
+    final recalled = j['type'] == 'recalled';
+    return ReplyPreview(
+      j['messageId'],
+      int.parse(j['seq']),
+      j['senderId'],
+      int.parse(j['changeSeq'] ?? '0'),
+      recalled ? '' : j['text'] ?? '',
+      file: recalled || j['file'] == null
+          ? null
+          : Attachment.fromJson(j['file']),
+      truncated: !recalled && j['truncated'] == true,
+      recalled: recalled,
+    );
+  }
+
+  Json toJson() => {
+    'messageId': id,
+    'seq': '$seq',
+    'senderId': sender,
+    'changeSeq': '$changeSeq',
+    'type': recalled
+        ? 'recalled'
+        : file == null
+        ? 'text'
+        : 'file',
+    'text': text,
+    'file': file?.toJson(),
+    if (truncated) 'truncated': true,
+  };
+
+  ReplyPreview refreshed(Message? source) =>
+      !recalled &&
+          source != null &&
+          source.id == id &&
+          source.seq == seq &&
+          (source.recalled || source.changeSeq > changeSeq)
+      ? ReplyPreview.fromMessage(source)
+      : this;
+}
+
 class Message implements ForwardSource {
   @override
   String get messageId => id;
@@ -255,6 +332,7 @@ class Message implements ForwardSource {
   final int changeSeq;
   final DateTime? editedAt, recalledAt;
   final String? recalledBy;
+  final ReplyPreview? replyTo;
   bool get recalled => recalledAt != null || recalledBy != null;
   // Backfilling a file hash does not increment the message's changeSeq.
   bool addsFileHashTo(Message previous) {
@@ -292,6 +370,7 @@ class Message implements ForwardSource {
     this.editedAt,
     this.recalledAt,
     this.recalledBy,
+    this.replyTo,
   });
   factory Message.fromJson(Json j) {
     final recalled = j['type'] == 'recalled';
@@ -312,8 +391,28 @@ class Message implements ForwardSource {
           : DateTime.parse(j['editedAt']).toLocal(),
       recalledAt: recalled ? DateTime.parse(j['recalledAt']).toLocal() : null,
       recalledBy: j['recalledBy'],
+      replyTo: recalled || j['replyTo'] == null
+          ? null
+          : ReplyPreview.fromJson(j['replyTo']),
     );
   }
+  Message withReply(ReplyPreview? preview) => preview == replyTo
+      ? this
+      : Message(
+          id,
+          roomId,
+          sender,
+          clientId,
+          text,
+          time,
+          seq,
+          file: file,
+          changeSeq: changeSeq,
+          editedAt: editedAt,
+          recalledAt: recalledAt,
+          recalledBy: recalledBy,
+          replyTo: preview,
+        );
   Json toJson() => {
     'messageId': id,
     'conversationId': roomId,
@@ -331,6 +430,7 @@ class Message implements ForwardSource {
     'editedAt': ?editedAt?.toUtc().toIso8601String(),
     'recalledAt': ?recalledAt?.toUtc().toIso8601String(),
     'recalledBy': ?recalledBy,
+    'replyTo': ?replyTo?.toJson(),
     'file': file?.toJson(),
   };
 }
@@ -422,6 +522,7 @@ class PendingForward implements ForwardSource {
 
 class Outgoing {
   PendingFile? file;
+  final ReplyPreview? replyTo;
   // Retain the source for visibility checks even after switching to a cached upload.
   final PendingForward? forward;
   final String? stickerId;
@@ -442,6 +543,7 @@ class Outgoing {
     this.file,
     this.forward,
     this.stickerId,
+    this.replyTo,
   }) : assert(forward == null || text == ''),
        assert(
          stickerId == null || (forward == null && file == null && text == ''),
@@ -454,6 +556,7 @@ class Outgoing {
     DateTime.parse(j['time']).toLocal(),
     state: Delivery.failed,
     stickerId: j['stickerId'],
+    replyTo: j['replyTo'] == null ? null : ReplyPreview.fromJson(j['replyTo']),
     file: j['upload'] == null ? null : PendingFile.fromJson(j['upload']),
     forward: j['forward'] == null
         ? null
@@ -462,6 +565,7 @@ class Outgoing {
   Json get body => {
     'membershipId': membership,
     'clientMessageId': clientId,
+    'replyToMessageId': ?replyTo?.id,
     if (stickerId != null) ...{
       'type': 'sticker',
       'stickerId': stickerId,
@@ -482,6 +586,7 @@ class Outgoing {
     if (file != null) 'upload': file!.toJson(),
     if (forward != null) 'forward': forward!.toJson(),
     'stickerId': ?stickerId,
+    'replyTo': ?replyTo?.toJson(),
     'conversationId': roomId,
     'time': time.toUtc().toIso8601String(),
   };

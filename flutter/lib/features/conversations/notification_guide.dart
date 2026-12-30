@@ -1,11 +1,8 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../data/android_notification_settings.dart';
 import '../../domain/alerts.dart';
-import '../../ui/controls.dart';
-import '../../ui/menu_row.dart';
-import '../../ui/theme.dart';
 
 class NotificationGuide extends StatefulWidget {
   const NotificationGuide({
@@ -97,9 +94,9 @@ class _NotificationGuideState extends State<NotificationGuide>
     String title,
     String hint, {
     bool warning = false,
-  }) => MenuRow(
+  }) => TrMenuRow(
     title,
-    subtitle: Text(
+    subtitle: TrText(
       hint,
       style: context.ui.caption.copyWith(
         color: warning ? context.ui.danger : null,
@@ -114,12 +111,12 @@ class _NotificationGuideState extends State<NotificationGuide>
     final blocked = status['blocked'] == true;
     final hidden = status['hidden'] == true;
     final channel = settings.channel.name;
-    return PanelDialog(
+    return TrPanelDialog(
       '通知设置引导',
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(intro, style: context.ui.caption),
+          TrText(intro, style: context.ui.caption),
           const SizedBox(height: 12),
           Material(
             color: context.ui.soft,
@@ -161,9 +158,9 @@ class _NotificationGuideState extends State<NotificationGuide>
               ],
             ),
           ),
-          if (error case final message?) ErrorLine(message),
+          if (error case final message?) TrErrorLine(message),
           const SizedBox(height: 12),
-          Text(
+          TrText(
             '检查后，用主页键或手势回到桌面，锁屏接收一条新消息，确认解锁前能看到提醒。',
             style: context.ui.caption,
           ),

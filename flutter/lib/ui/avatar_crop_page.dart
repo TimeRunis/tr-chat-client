@@ -1,10 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
-
-import 'theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 /// All coordinates are in decoded image pixels, independent of display size.
 class AvatarCropPage extends StatefulWidget {
@@ -75,7 +73,7 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(widget.group ? '裁切群头像' : '裁切头像', style: context.ui.title),
+      title: TrText(widget.group ? '裁切群头像' : '裁切头像', style: context.ui.title),
       actions: [
         TextButton(onPressed: reset, child: const Text('重置')),
         TextButton(
@@ -91,7 +89,7 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
         children: [
           Expanded(child: LayoutBuilder(builder: frame)),
           const SizedBox(height: 12),
-          Text('拖动调整位置，双指或滑块缩放', style: context.ui.caption),
+          TrText('拖动调整位置，双指或滑块缩放', style: context.ui.caption),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
             child: Row(

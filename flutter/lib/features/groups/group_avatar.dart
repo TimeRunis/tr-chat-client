@@ -1,14 +1,12 @@
 import 'dart:typed_data';
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../application/windows_file_drop.dart';
 import '../../data/chat_api.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
 import '../chat/chat_avatar.dart';
 import '../chat/media_picker.dart';
 
@@ -30,15 +28,15 @@ class _GroupAvatarState extends State<GroupAvatar> {
   String? error;
 
   void view(BuildContext source) {
-    showPanel<void>(
+    showTrPanel<void>(
       context: source,
       builder: (_) => ListenableBuilder(
         listenable: chat,
         builder: (context, _) {
           if (!chat.repo.owns(timeline)) {
-            return const PanelDialog('群聊已不可用', Text('你已不在这个群聊中。'));
+            return const TrPanelDialog('群聊已不可用', Text('你已不在这个群聊中。'));
           }
-          return PanelDialog(
+          return TrPanelDialog(
             '群头像',
             LayoutBuilder(
               builder: (_, box) => Center(
@@ -62,7 +60,7 @@ class _GroupAvatarState extends State<GroupAvatar> {
       Uint8List? bytes;
       if (error != null) setState(() => error = null);
       if (remove) {
-        if (!await confirm(
+        if (!await showTrConfirm(
           context,
           '删除群头像？',
           '「${room.title}」将恢复默认群图标，所有成员都能看到此更改。',
@@ -79,15 +77,15 @@ class _GroupAvatarState extends State<GroupAvatar> {
         );
         if (selected == null || !mounted || !canEdit) return;
         setState(() => busy = false);
-        final ok = await showPanel<bool>(
+        final ok = await showTrPanel<bool>(
           context: context,
-          builder: (ctx) => PanelDialog(
+          builder: (ctx) => TrPanelDialog(
             '预览群头像',
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Center(
-                  child: Avatar(
+                  child: TrAvatar(
                     room.title,
                     size: 152,
                     icon: LucideIcons.usersRound,
@@ -95,7 +93,7 @@ class _GroupAvatarState extends State<GroupAvatar> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                Text(
+                TrText(
                   '保存后，「${room.title}」的所有成员都能看到新头像。',
                   textAlign: TextAlign.center,
                   style: ctx.ui.caption,
@@ -139,7 +137,7 @@ class _GroupAvatarState extends State<GroupAvatar> {
               child: Semantics(
                 label: '群头像',
                 button: hasPhoto || canEdit,
-                child: PanelAnchor(
+                child: TrPanelAnchor(
                   builder: (source) => InkWell(
                     onTap: hasPhoto
                         ? () => view(source)
@@ -157,7 +155,7 @@ class _GroupAvatarState extends State<GroupAvatar> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  TrText(
                     room.title,
                     style: context.ui.title,
                     maxLines: 1,
@@ -185,14 +183,14 @@ class _GroupAvatarState extends State<GroupAvatar> {
                       ],
                     )
                   else
-                    Text('群聊', style: context.ui.caption),
+                    TrText('群聊', style: context.ui.caption),
                 ],
               ),
             ),
           ],
         ),
         if (busy) const LinearProgressIndicator(),
-        if (error != null) ErrorLine(error!),
+        if (error != null) TrErrorLine(error!),
         const SizedBox(height: 16),
       ],
     );

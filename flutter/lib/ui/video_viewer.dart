@@ -10,16 +10,24 @@ import 'media_loading.dart';
 
 /// Displays a paused frame for local media without exporting a poster file.
 class LocalVideoFrame extends StatefulWidget {
-  const LocalVideoFrame(this.uri, {super.key, required this.fallback});
+  const LocalVideoFrame(
+    this.uri, {
+    super.key,
+    required this.fallback,
+    this.onAspectRatio,
+  });
   final Uri uri;
   final Widget fallback;
+  final ValueChanged<double>? onAspectRatio;
   @override
   State<LocalVideoFrame> createState() => _LocalVideoFrameState();
 }
 
 class _LocalVideoFrameState extends State<LocalVideoFrame> {
   late final player = VideoPlayerController.file(File.fromUri(widget.uri));
-  late final initialized = player.initialize();
+  late final initialized = player.initialize().then((_) {
+    if (mounted) widget.onAspectRatio?.call(player.value.aspectRatio);
+  });
   @override
   void dispose() {
     player.dispose();

@@ -2,8 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart' show kPrimaryButton, kTouchSlop;
 import 'package:material_ui/material_ui.dart';
-
-import 'motion.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 /// Observe holds without competing with text selection or the list's scroll.
 class BubblePress extends StatefulWidget {

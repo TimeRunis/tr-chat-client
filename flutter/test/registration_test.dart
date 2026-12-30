@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,11 +9,14 @@ import 'package:tr_chat/data/chat_api.dart';
 import 'package:tr_chat/domain/models.dart';
 import 'package:tr_chat/domain/registration.dart';
 import 'package:tr_chat/features/login/login_page.dart';
-import 'package:tr_chat/ui/theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import 'support/fixtures.dart';
 
 class _Api extends PreviewApi {
+  @override
+  Future<void> changePassword(String current, String next) async {}
+
   RegistrationMode mode = RegistrationMode.open;
   ChatError? submitError, loginError, probeError;
   final requests = <String>[];
@@ -74,7 +78,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
-        theme: const Palette(false).theme,
+        theme: trTheme(),
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh', 'CN')],
         home: ListenableBuilder(
@@ -122,6 +126,29 @@ void main() {
     },
   );
 
+  test('the previous single saved login survives another account changing its password', () async {
+    await session.login(session.address, 'alice', 'a', remember: true);
+    await session.signOut();
+    final key = store.values.keys.singleWhere(
+      (k) => k.startsWith('trchat.login.'),
+    );
+    store.values[key] = jsonEncode({'account': 'alice', 'password': 'a'});
+    await session.login(session.address, 'bob', 'b');
+    await session.chat!.changePassword('b', 'b2');
+    await session.signOut();
+    expect(await session.savedLogins(), [
+      (account: 'bob', password: null),
+      (account: 'alice', password: 'a'),
+    ]);
+    await session.login(session.address, 'bob', 'b2', remember: true);
+    await session.chat!.changePassword('b2', 'b3');
+    await session.signOut();
+    expect(await session.savedLogins(), [
+      (account: 'bob', password: 'b3'),
+      (account: 'alice', password: 'a'),
+    ]);
+  });
+
   testWidgets(
     'saved login fills masked fields and can be forgotten without logging in',
     (tester) async {
@@ -138,9 +165,7 @@ void main() {
         tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
         isTrue,
       );
-      await tester.enterText(find.byType(TextField).first, 'bob');
-      expect(fields.last.controller!.text, isEmpty);
-      await tester.tap(find.text('记住账号和密码'));
+      await tester.tap(find.text('记住密码'));
       await tester.pumpAndSettle();
       expect(await session.savedLogin(), isNull);
       await tester.pumpWidget(const SizedBox());
@@ -149,11 +174,14 @@ void main() {
         tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
         isFalse,
       );
-      for (final field in tester.widgetList<TextField>(
-        find.byType(TextField),
-      )) {
-        expect(field.controller!.text, isEmpty);
-      }
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+        'alice',
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField).last).controller!.text,
+        isEmpty,
+      );
     },
   );
 
@@ -161,7 +189,7 @@ void main() {
     await showLogin(tester);
     await tester.enterText(find.byType(TextField).first, '  alice ');
     await tester.enterText(find.byType(TextField).last, 's ecret ');
-    await tester.tap(find.text('记住账号和密码'));
+    await tester.tap(find.text('记住密码'));
     await tester.pumpAndSettle();
     expect(await session.savedLogin(), isNull);
     await tester.tap(find.text('登录'));
@@ -171,6 +199,90 @@ void main() {
       password: 's ecret ',
     ));
     session.chat!.stop();
+  });
+
+  testWidgets(
+    'login history fills opted-in passwords only and removes one entry',
+    (tester) async {
+      await session.login(session.address, 'alice', 'first', remember: true);
+      await session.signOut();
+      await session.login(session.address, 'ALICE', 'second', remember: true);
+      await session.signOut();
+      await session.login(session.address, 'bob', 'private');
+      await session.signOut();
+      expect((await session.savedLogins()).map((e) => e.account), [
+        'bob',
+        'ALICE',
+      ]);
+      expect(store.values.values.join(), isNot(contains('private')));
+      await showLogin(tester);
+      String field(int i) => tester
+          .widget<TextField>(find.byType(TextField).at(i))
+          .controller!
+          .text;
+      expect(field(0), 'bob');
+      expect(field(1), isEmpty);
+      Future<void> open() async {
+        await tester.tap(find.byTooltip('选择登录账号'));
+        await tester.pumpAndSettle();
+        final field = tester.getRect(find.byType(TextField).first);
+        final menu = tester.getRect(
+          find.byKey(const ValueKey('login-account-menu')),
+        );
+        expect(menu.left, closeTo(field.left, .1));
+        expect(menu.right, closeTo(field.right, .1));
+        expect(menu.top - field.bottom, inInclusiveRange(0, 6));
+      }
+
+      await open();
+      await tester.tap(find.text('ALICE'));
+      await tester.pumpAndSettle();
+      expect(field(0), 'ALICE');
+      expect(field(1), 'second');
+      expect(
+        tester.widget<TextField>(find.byType(TextField).last).obscureText,
+        isTrue,
+      );
+      await tester.enterText(find.byType(TextField).first, 'other');
+      await tester.pumpAndSettle();
+      expect(field(1), isEmpty);
+      expect(
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        isFalse,
+      );
+      await open();
+      await tester.tap(find.byTooltip('移除账号 bob'));
+      await tester.pumpAndSettle();
+      expect((await session.savedLogins()).single, (
+        account: 'ALICE',
+        password: 'second',
+      ));
+      expect(field(0), 'other');
+      expect(find.byTooltip('移除账号 ALICE'), findsNothing);
+      tester.view.physicalSize = const Size(1080, 760);
+      await tester.pumpAndSettle();
+      await open();
+      await tester.tap(find.text('ALICE'));
+      await tester.pumpAndSettle();
+      expect(field(1), 'second');
+      await open();
+      await tester.tap(find.byTooltip('移除账号 ALICE'));
+      await tester.pumpAndSettle();
+      expect(field(0), isEmpty);
+      expect(field(1), isEmpty);
+      expect(find.byTooltip('选择登录账号'), findsNothing);
+    },
+  );
+
+  testWidgets('login opens the existing About page before authentication', (
+    tester,
+  ) async {
+    await showLogin(tester);
+    await tester.tap(find.byTooltip('关于'));
+    await tester.pumpAndSettle();
+    expect(find.text('检查更新'), findsOneWidget);
+    expect(find.text('自动检查更新'), findsOneWidget);
+    expect(api.requests, ['check']);
   });
 
   test('limits count Unicode scalars and UTF-8 bytes independently', () {

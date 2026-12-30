@@ -69,6 +69,8 @@ class AttachmentCache {
   final _avatars = <String, Future<Uint8List>>{};
   static final _avatarScope = _hash('avatars');
   int _avatarGeneration = 0;
+  int _mediaGeneration = 0;
+  int get mediaGeneration => _mediaGeneration;
 
   Future<Uint8List> avatar(String url) {
     return _avatars.putIfAbsent(
@@ -732,6 +734,12 @@ class AttachmentCache {
     if (_clearing.isNotEmpty) throw const ChatError('正在清理缓存', 499);
     _clearing.addAll(kinds);
     try {
+      // Invalidate in-memory previews too, including local original fallbacks.
+      if (_clearing.contains(CacheKind.thumbnail) ||
+          _clearing.contains(CacheKind.image) ||
+          _clearing.contains(CacheKind.video)) {
+        _mediaGeneration++;
+      }
       if (_clearing.contains(CacheKind.image)) _avatarGeneration++;
       if (_clearing.remove(CacheKind.messages)) messages.clear();
       if (_clearing.isEmpty) return;

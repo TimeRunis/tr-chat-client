@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 class ConversationCard extends StatelessWidget {
   const ConversationCard({

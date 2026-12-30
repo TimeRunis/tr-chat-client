@@ -1,18 +1,16 @@
 import 'dart:io';
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
 import '../../data/local_files.dart';
-import '../../ui/controls.dart';
-import '../../ui/fast_scroll_view.dart';
-import '../../ui/menu_row.dart';
-import '../../ui/theme.dart';
+
+import '../../ui/feedback.dart';
 
 class OriginalUploadRow extends StatelessWidget {
   const OriginalUploadRow(this.original, this.onChanged, {super.key});
@@ -24,7 +22,7 @@ class OriginalUploadRow extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(top: 8),
     child: MergeSemantics(
-      child: MenuRow(
+      child: TrMenuRow(
         '原图上传',
         subtitle: Text(
           original ? '保留原始格式和画质' : '默认将图片压缩为 WebP',
@@ -98,7 +96,7 @@ class _AttachmentConfirmationState extends State<AttachmentConfirmation> {
               (constraints.maxWidth - 15 - (columns - 1) * 6) / columns;
           return SizedBox(
             height: rows * side + (rows - 1) * 6,
-            child: FastScrollView(
+            child: TrFastScrollView(
               slivers: [
                 SliverGrid.builder(
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -117,7 +115,7 @@ class _AttachmentConfirmationState extends State<AttachmentConfirmation> {
     }
     return SizedBox(
       height: paths.length.clamp(1, 4) * 64.0,
-      child: FastScrollView(
+      child: TrFastScrollView(
         slivers: [
           SliverFixedExtentList.builder(
             itemExtent: 64,
@@ -142,7 +140,7 @@ class _AttachmentConfirmationState extends State<AttachmentConfirmation> {
   }
 
   @override
-  Widget build(BuildContext context) => PanelDialog(
+  Widget build(BuildContext context) => TrPanelDialog(
     '发送附件',
     Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -181,6 +179,7 @@ Future<bool> sendPaths(
   List<String> paths,
   bool original, {
   required bool Function() current,
+  bool fromComposer = false,
 }) async {
   if (!current()) return false;
   final prepared = <PendingFile>[];
@@ -199,10 +198,18 @@ Future<bool> sendPaths(
       final hint = errors.length == 1
           ? errors.first
           : '${errors.length} 项未发送，${errors.first}';
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(hint)));
+      showFeedback(context, hint);
     }
     if (prepared.isEmpty) return false;
-    controller.sendFiles(recipient, List.of(prepared));
+    if (fromComposer && recipient.replying?.recalled == true) {
+      showFeedback(context, '原消息已撤回，请先取消回复');
+      return false;
+    }
+    controller.sendFiles(
+      recipient,
+      List.of(prepared),
+      fromComposer: fromComposer,
+    );
     prepared.clear();
     return true;
   } finally {

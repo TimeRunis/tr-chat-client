@@ -1,8 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
-
-import 'motion.dart';
-import 'theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 typedef BubbleOption = ({
   String label,
@@ -114,13 +111,13 @@ class BubbleMenu extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
+                          TrIcon(
                             item.icon,
                             size: 18,
                             color: item.danger ? ui.danger : context.accent,
                           ),
                           const SizedBox(height: 4),
-                          Text(
+                          TrText(
                             item.label,
                             style: ui.caption.copyWith(
                               color: item.danger ? ui.danger : ui.ink,

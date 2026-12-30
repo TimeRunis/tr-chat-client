@@ -1,13 +1,14 @@
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../application/update_schedule.dart';
 import '../../data/app_update.dart';
 import '../../ui/controls.dart';
-import '../../ui/theme.dart';
 import '../update_dialog.dart';
+
+import '../../ui/feedback.dart';
 
 String _frequency(int days) => switch (days) {
   0 => '永不',
@@ -49,14 +50,12 @@ class _AboutPageState extends State<AboutPage> {
     }
   }
 
-  void notice(String message) =>
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+  void notice(String message) => showFeedback(context, message);
 
   Future<void> chooseInterval(BuildContext source) async {
     final schedule = widget.schedule;
     if (!schedule.loaded) return load();
-    final days = await showPanel<int>(
+    final days = await showTrPanel<int>(
       context: source,
       builder: (_) => _IntervalPicker(schedule.days),
     );
@@ -147,7 +146,7 @@ class _AboutPageState extends State<AboutPage> {
                         schedule: schedule,
                       ),
                     ),
-                    PanelAnchor(
+                    TrPanelAnchor(
                       builder: (source) => _Row(
                         LucideIcons.calendarDays,
                         '自动检查更新',
@@ -180,7 +179,7 @@ class _AboutPageState extends State<AboutPage> {
                     LucideIcons.codeXml,
                     '项目仓库',
                     detail: repository,
-                    trailing: ToolButton(
+                    trailing: TrToolButton(
                       LucideIcons.copy,
                       '复制仓库地址',
                       () => copy(home, '仓库地址已复制'),
@@ -242,7 +241,7 @@ class _Row extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   @override
-  Widget build(BuildContext context) => ListTile(
+  Widget build(BuildContext context) => TrRow(
     leading: Icon(icon, color: context.accent, size: 19),
     title: Text(title, style: const TextStyle(fontSize: 15)),
     subtitle: detail == null ? null : Text(detail!, style: context.ui.caption),
@@ -269,14 +268,14 @@ class _IntervalPickerState extends State<_IntervalPicker> {
       days != null && days! > 0 && days! <= UpdateSchedule.maxDays;
 
   @override
-  Widget build(BuildContext context) => PanelDialog(
+  Widget build(BuildContext context) => TrPanelDialog(
     '自动检查更新',
     Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final value in presets)
-          ListTile(
+          TrRow(
             title: Text(_frequency(value)),
             trailing: value == widget.days
                 ? Icon(LucideIcons.check, color: context.accent, size: 18)
@@ -284,7 +283,7 @@ class _IntervalPickerState extends State<_IntervalPicker> {
             onTap: () => Navigator.pop(context, value),
           ),
         if (!custom)
-          ListTile(
+          TrRow(
             title: const Text('自定义天数'),
             trailing: const Icon(LucideIcons.chevronRight, size: 16),
             onTap: () => setState(() => custom = true),

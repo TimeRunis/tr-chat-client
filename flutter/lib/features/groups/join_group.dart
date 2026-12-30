@@ -1,12 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
-import '../../ui/menu_row.dart';
 import 'join_requests.dart';
 
 class JoinGroup extends StatefulWidget {
@@ -102,7 +100,9 @@ class _JoinGroupState extends State<JoinGroup> {
   Widget build(BuildContext context) {
     final match = group;
     final pending = sent || match?.pending == true;
-    return Column(
+    return TrColumn(
+      padding: EdgeInsets.zero,
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TextField(
@@ -127,10 +127,8 @@ class _JoinGroupState extends State<JoinGroup> {
           },
         ),
         if (match != null) ...[
-          const SizedBox(height: 18),
-          Text(match.title, style: context.ui.title),
-          const SizedBox(height: 6),
-          Text(
+          TrText(match.title, style: context.ui.title),
+          TrText(
             pending
                 ? '已提交入群申请，等待管理员审批'
                 : match.joined
@@ -140,8 +138,7 @@ class _JoinGroupState extends State<JoinGroup> {
                 : '需群主或管理员审批',
             style: context.ui.caption,
           ),
-          if (!pending && !match.joined && !match.open) ...[
-            const SizedBox(height: 12),
+          if (!pending && !match.joined && !match.open)
             TextField(
               enabled: !busy,
               maxLength: 256,
@@ -151,15 +148,13 @@ class _JoinGroupState extends State<JoinGroup> {
                 requestId = ChatApi.newId();
               },
             ),
-          ],
         ],
-        if (error != null) ErrorLine(error!),
-        if (!pending) ...[
-          const SizedBox(height: 16),
+        if (error != null) TrErrorLine(error!),
+        if (!pending)
           FilledButton(
             onPressed: busy ? null : submit,
             child: busy
-                ? const Busy()
+                ? const TrBusy()
                 : Text(
                     match == null
                         ? '查找群聊'
@@ -170,8 +165,7 @@ class _JoinGroupState extends State<JoinGroup> {
                         : '申请加入',
                   ),
           ),
-        ],
-        PanelAnchor(
+        TrPanelAnchor(
           builder: (source) => TextButton(
             onPressed: busy
                 ? null
@@ -190,12 +184,12 @@ class JoinPolicySetting extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
   @override
   Widget build(BuildContext context) => MergeSemantics(
-    child: MenuRow(
+    child: TrMenuRow(
       '允许直接加入',
       enabled: onChanged != null,
       onTap: onChanged == null ? null : () => onChanged!(!open),
       trailing: Switch(value: open, onChanged: onChanged),
-      subtitle: Text(
+      subtitle: TrText(
         open ? '知道群 ID 的用户可直接加入' : '入群申请需群主或管理员审批',
         style: context.ui.caption,
       ),

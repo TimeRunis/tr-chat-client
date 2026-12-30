@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
+import '../../ui/spaced_sliver_list.dart';
 import 'chat_avatar.dart';
 
 class RecipientPicker extends StatefulWidget {
@@ -29,9 +29,11 @@ class _RecipientPickerState extends State<RecipientPicker> {
   @override
   Widget build(BuildContext context) {
     final chat = widget.chat;
-    return PanelDialog(
+    return TrPanelDialog(
       widget.title,
-      Column(
+      TrColumn(
+        padding: EdgeInsets.zero,
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
@@ -40,7 +42,6 @@ class _RecipientPickerState extends State<RecipientPicker> {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
-          const SizedBox(height: 12),
           TextField(
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),
@@ -49,7 +50,6 @@ class _RecipientPickerState extends State<RecipientPicker> {
             onChanged: (s) => setState(() => query = s.trim().toLowerCase()),
           ),
           if (widget.extra != null) widget.extra!,
-          const SizedBox(height: 10),
           SizedBox(
             height: (MediaQuery.sizeOf(context).height * .4).clamp(
               168.0,
@@ -70,7 +70,7 @@ class _RecipientPickerState extends State<RecipientPicker> {
                         (a, b) => b.room.activeAt.compareTo(a.room.activeAt),
                       );
                 if (rooms.isEmpty) {
-                  if (chat.syncing) return const Center(child: Busy());
+                  if (chat.syncing) return const Center(child: TrBusy());
                   return Center(
                     child: Text(
                       chat.localOnly ? '连接服务器后可发送' : '没有可发送的会话',
@@ -78,16 +78,20 @@ class _RecipientPickerState extends State<RecipientPicker> {
                     ),
                   );
                 }
-                return ListView.builder(
-                  itemCount: rooms.length,
-                  itemBuilder: (context, index) {
-                    final t = rooms[index];
-                    return RecipientTile(
-                      chat,
-                      t,
-                      onTap: () => widget.onSelected(t),
-                    );
-                  },
+                return TrFastScrollView(
+                  slivers: [
+                    SpacedSliverList(
+                      itemCount: rooms.length,
+                      itemBuilder: (context, index) {
+                        final t = rooms[index];
+                        return RecipientTile(
+                          chat,
+                          t,
+                          onTap: () => widget.onSelected(t),
+                        );
+                      },
+                    ),
+                  ],
                 );
               },
             ),
@@ -105,13 +109,11 @@ class RecipientTile extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
+  Widget build(BuildContext context) => TrRow(
     leading: ChatAvatar.conversation(chat, t.room),
-    title: Text(t.room.title, overflow: TextOverflow.ellipsis),
+    title: Text(t.room.title, maxLines: 1, overflow: TextOverflow.ellipsis),
     subtitle: Text(
       '${t.room.group ? "群聊" : "私聊"} · ${t.room.group ? t.room.id : t.room.peer?.id ?? t.room.id}',
-      style: context.ui.caption,
     ),
     onTap: onTap,
   );

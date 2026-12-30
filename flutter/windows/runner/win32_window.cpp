@@ -48,9 +48,9 @@ LRESULT FrameHit(HWND hwnd, LPARAM position) {
     }
     if (left || right) return left ? HTLEFT : HTRIGHT;
   }
-  // Matches WindowFrame's caption and three controls in logical pixels.
-  if (point.y < MulDiv(40, dpi, 96) &&
-      point.x < area.right - MulDiv(132, dpi, 96)) return HTCAPTION;
+  // Matches TrWindowFrame's caption and three controls in logical pixels.
+  if (point.y < MulDiv(42, dpi, 96) &&
+      point.x < area.right - MulDiv(138, dpi, 96)) return HTCAPTION;
   return HTCLIENT;
 }
 

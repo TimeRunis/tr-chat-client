@@ -1,8 +1,11 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../ui/feedback.dart';
+
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../data/chat_api.dart';
 import '../../data/image_upload.dart';
@@ -10,10 +13,7 @@ import '../../data/local_files.dart';
 import '../../data/media_library.dart';
 import '../../domain/models.dart';
 import '../../ui/avatar_crop_page.dart';
-import '../../ui/controls.dart';
-import '../../ui/fast_scroll_view.dart';
 import '../../ui/media_tile.dart';
-import '../../ui/theme.dart';
 
 Future<Uint8List?> pickAvatar(
   BuildContext context, {
@@ -204,10 +204,9 @@ class _MediaPickerState extends State<MediaPicker> with WidgetsBindingObserver {
       files.clear();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e is ChatError ? e.message : '无法准备所选媒体，请检查权限和剩余空间'),
-          ),
+        showFeedback(
+          context,
+          e is ChatError ? e.message : '无法准备所选媒体，请检查权限和剩余空间',
         );
       }
     } finally {
@@ -220,22 +219,22 @@ class _MediaPickerState extends State<MediaPicker> with WidgetsBindingObserver {
 
   Widget grid() {
     if (library.denied) {
-      return EmptyView(
+      return TrEmptyView(
         '需要相册访问权限',
         hint: widget.avatar ? '允许后即可选择头像' : '允许后即可选择图片和视频',
         icon: LucideIcons.images,
         action: TextButton(onPressed: settings, child: const Text('打开设置')),
       );
     }
-    if (loading) return const Busy();
+    if (loading) return const TrBusy();
     if (total == 0 && error == null) {
-      return EmptyView(
+      return TrEmptyView(
         widget.avatar ? '暂无图片' : '暂无图片或视频',
         icon: LucideIcons.images,
         action: TextButton(onPressed: refresh, child: const Text('刷新')),
       );
     }
-    return FastScrollView(
+    return TrFastScrollView(
       key: ObjectKey(album),
       slivers: [MediaGrid(count: total, builder: tile)],
     );
@@ -267,7 +266,7 @@ class _MediaPickerState extends State<MediaPicker> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  child: Text(
+                  child: TrText(
                     album?.name ?? (widget.avatar ? '选择头像' : '图片和视频'),
                     style: ui.title,
                     overflow: TextOverflow.ellipsis,
@@ -294,7 +293,7 @@ class _MediaPickerState extends State<MediaPicker> with WidgetsBindingObserver {
                 children: [
                   const Divider(),
                   if (error != null)
-                    ErrorLine(
+                    TrErrorLine(
                       error!,
                       retry: album == null ? refresh : () => change(album!),
                     ),

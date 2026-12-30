@@ -90,6 +90,9 @@ void main() {
         await second.login(server, 'Bob', 'password', remember: true);
         expect(second.chat!.me.id, lin.id);
         await second.signOut();
+        expect(await second.savedLogins(), [
+          (account: 'Bob', password: 'password'),
+        ]);
         expect(secondApi.logouts, 1);
         expect(firstApi.logouts, 0);
         expect(shared.values[key], saved);

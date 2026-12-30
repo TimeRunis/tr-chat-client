@@ -1,11 +1,8 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/registration_controller.dart';
 import '../../domain/registration.dart';
-import '../../ui/controls.dart';
-import '../../ui/password_field.dart';
-import '../../ui/theme.dart';
 
 class RegistrationForm extends StatefulWidget {
   const RegistrationForm({
@@ -54,7 +51,7 @@ class _RegistrationFormState extends State<RegistrationForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('创建账号', style: ui.heading, textAlign: TextAlign.center),
+        TrText('创建账号', style: ui.heading, textAlign: TextAlign.center),
         const SizedBox(height: 8),
         Text(widget.server, style: ui.caption, textAlign: TextAlign.center),
         const SizedBox(height: 24),
@@ -82,7 +79,7 @@ class _RegistrationFormState extends State<RegistrationForm> {
           ),
         ),
         const SizedBox(height: 12),
-        PasswordField(
+        TrPasswordField(
           controller: widget.password,
           enabled: enabled,
           onSubmit: submit,
@@ -104,12 +101,12 @@ class _RegistrationFormState extends State<RegistrationForm> {
             ),
           ),
         ],
-        if (controller.error != null) ErrorLine(controller.error!),
+        if (controller.error != null) TrErrorLine(controller.error!),
         const SizedBox(height: 20),
         FilledButton(
           onPressed: enabled && wait == 0 ? submit : null,
           child: !enabled
-              ? const Busy()
+              ? const TrBusy()
               : Text(wait > 0 ? '$wait 秒后重试' : '注册并登录'),
         ),
         const SizedBox(height: 6),

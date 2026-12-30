@@ -1,14 +1,14 @@
 import 'dart:async';
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/timeline.dart';
 import '../../domain/x_post.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
+
+import '../../ui/feedback.dart';
 
 class XPostDialog extends StatefulWidget {
   const XPostDialog(this.chat, this.source, {super.key});
@@ -86,7 +86,10 @@ class _XPostDialogState extends State<XPostDialog> {
         setState(() => error = '所选媒体没有可下载地址');
         return;
       }
-      widget.chat.inform('已将 $submitted 项推文媒体加入离线下载，并发送到${target.room.title}');
+      showFeedback(
+        context,
+        '已将 $submitted 项推文媒体加入离线下载，并发送到${target.room.title}',
+      );
       Navigator.pop(context);
     } on ChatError catch (e) {
       if (mounted) {
@@ -106,7 +109,7 @@ class _XPostDialogState extends State<XPostDialog> {
   @override
   Widget build(BuildContext context) {
     final value = post;
-    return PanelDialog(
+    return TrPanelDialog(
       'X 链接解析',
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -129,7 +132,7 @@ class _XPostDialogState extends State<XPostDialog> {
               const SizedBox(width: 8),
               FilledButton(
                 onPressed: resolving || submitting ? null : resolve,
-                child: resolving ? const Busy() : const Text('解析'),
+                child: resolving ? const TrBusy() : const Text('解析'),
               ),
             ],
           ),
@@ -265,7 +268,10 @@ class _XPostDialogState extends State<XPostDialog> {
                 ),
               ),
           ],
-          if (error != null) ...[const SizedBox(height: 10), ErrorLine(error!)],
+          if (error != null) ...[
+            const SizedBox(height: 10),
+            TrErrorLine(error!),
+          ],
         ],
       ),
     );

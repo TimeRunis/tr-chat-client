@@ -1,14 +1,14 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../data/local_thumbnail.dart';
 import '../../data/sticker_store.dart';
-import '../../ui/controls.dart';
 import '../../ui/emoji_tray.dart';
 import '../../ui/media_tile.dart';
-import '../../ui/theme.dart';
+
+import '../../ui/feedback.dart';
 
 class StickerPanel extends StatefulWidget {
   const StickerPanel({
@@ -18,12 +18,11 @@ class StickerPanel extends StatefulWidget {
     required this.insert,
     required this.backspace,
     required this.send,
-    required this.inform,
   });
 
   final StickerStore store;
   final bool autoplay;
-  final ValueChanged<String> insert, inform;
+  final ValueChanged<String> insert;
   final ValueChanged<Sticker> send;
   final VoidCallback backspace;
 
@@ -59,7 +58,7 @@ class _StickerPanelState extends State<StickerPanel> {
   }
 
   Future<void> _remove() async {
-    if (!await confirm(
+    if (!await showTrConfirm(
           context,
           '删除选中的 ${selected.length} 个表情？',
           '将从当前账号的收藏中移除，已发送的消息会保留。',
@@ -82,7 +81,7 @@ class _StickerPanelState extends State<StickerPanel> {
       await task();
     } catch (e) {
       if (mounted) {
-        widget.inform(e is ChatError ? e.message : '表情操作失败，请检查文件和存储权限');
+        showFeedback(context, e is ChatError ? e.message : '表情操作失败，请检查文件和存储权限');
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -101,7 +100,7 @@ class _StickerPanelState extends State<StickerPanel> {
       },
       backspace: widget.backspace,
       manage: busy
-          ? const Busy()
+          ? const TrBusy()
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -128,7 +127,7 @@ class _StickerPanelState extends State<StickerPanel> {
               ],
             ),
       stickers: loading
-          ? const Center(child: Busy())
+          ? const Center(child: TrBusy())
           : failed
           ? Center(
               child: TextButton(
@@ -188,7 +187,7 @@ class _StickerImageState extends State<_StickerImage> {
         builder: (_, result) => result.hasError
             ? missing
             : result.data == null
-            ? const Center(child: Busy())
+            ? const Center(child: TrBusy())
             : Image.file(
                 result.requireData,
                 cacheWidth: 176,
@@ -202,7 +201,7 @@ class _StickerImageState extends State<_StickerImage> {
       builder: (_, result) => result.hasError
           ? missing
           : result.data == null
-          ? const Center(child: Busy())
+          ? const Center(child: TrBusy())
           : Image.memory(result.data!, fit: BoxFit.cover),
     );
   }

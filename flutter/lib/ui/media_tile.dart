@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-
-import 'theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 /// Reused in the library and in the conversation file browser.
 class MediaTile extends StatelessWidget {
@@ -126,12 +125,18 @@ class MediaTile extends StatelessWidget {
 }
 
 class MediaGrid extends StatelessWidget {
-  const MediaGrid({super.key, required this.count, required this.builder});
+  const MediaGrid({
+    super.key,
+    required this.count,
+    required this.builder,
+    this.padding = const EdgeInsets.all(10),
+  });
   final int count;
   final IndexedWidgetBuilder builder;
+  final EdgeInsets padding;
   @override
   Widget build(BuildContext context) => SliverPadding(
-    padding: const EdgeInsets.all(10),
+    padding: padding,
     sliver: SliverGrid.builder(
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 148,

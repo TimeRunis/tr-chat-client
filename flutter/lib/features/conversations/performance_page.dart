@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/performance.dart';
-import '../../ui/theme.dart';
+
+import '../../ui/feedback.dart';
 
 class PerformancePage extends StatelessWidget {
   const PerformancePage(this.settings, {super.key});
@@ -24,8 +26,7 @@ class PerformancePage extends StatelessWidget {
         );
       } catch (_) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('无法保存性能设置')));
+          showFeedback(context, '无法保存性能设置');
         }
       }
     }

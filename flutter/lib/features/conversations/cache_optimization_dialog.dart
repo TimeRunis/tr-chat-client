@@ -1,10 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../data/chat_api.dart';
 import '../../data/chat_repository.dart';
 import '../../domain/file_size.dart';
-import '../../ui/motion.dart';
-import '../../ui/theme.dart';
 
 Future<void> showCacheOptimization(
   BuildContext context,

@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../data/chat_api.dart';
 import '../data/local_files.dart';
@@ -10,8 +11,11 @@ import '../domain/timeline.dart';
 import 'chat_controller.dart';
 import 'desktop_window.dart';
 
+import '../ui/feedback.dart';
+
 /// Only a thumbnail may go to the network. A full file must already be on disk.
 Future<void> copyWindowsImage(
+  BuildContext context,
   ChatController chat,
   Timeline room,
   Message message,
@@ -40,7 +44,9 @@ Future<void> copyWindowsImage(
         image.height,
         if (rgba != null) Uint8List.sublistView(rgba),
       ]);
-      if (!chat.closed) chat.inform(cached == null ? '已复制缩略图' : '已复制原图');
+      if (context.mounted && !chat.closed) {
+        showFeedback(context, cached == null ? '已复制缩略图' : '已复制原图');
+      }
     } finally {
       image.dispose();
     }

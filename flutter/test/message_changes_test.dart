@@ -8,6 +8,7 @@ import 'package:tr_chat/data/attachment_cache.dart';
 import 'package:tr_chat/data/chat_api.dart';
 import 'package:tr_chat/data/chat_repository.dart';
 import 'package:tr_chat/data/device_store.dart';
+import 'package:tr_chat/data/message_cache.dart';
 import 'package:tr_chat/domain/models.dart';
 import 'package:tr_chat/domain/timeline.dart';
 
@@ -52,6 +53,120 @@ class _Changes extends PreviewApi {
 }
 
 void main() {
+  test(
+    'reply previews preserve Unicode and retry IDs for each message type',
+    () {
+      final text = '🙂' * 201;
+      final target = Message('12', '1', '2', 'c', text, DateTime.now(), 12);
+      final preview = ReplyPreview.fromMessage(target);
+      expect(preview.text.runes.length, 200);
+      expect(preview.truncated, isTrue);
+      expect(preview.preview, '${'🙂' * 200}…');
+      final file = version(
+        1,
+        0,
+        file: const Attachment('f', 'a.jpg', 5, 'image/jpeg'),
+      );
+      final now = DateTime.now();
+      for (final item in [
+        Outgoing('1', 'a', 'text', 'hello', now, replyTo: preview),
+        Outgoing(
+          '1',
+          'a',
+          'sticker',
+          '',
+          now,
+          stickerId: '4',
+          replyTo: preview,
+        ),
+        Outgoing(
+          '1',
+          'a',
+          'file',
+          '',
+          now,
+          file: PendingFile('x', 'a.jpg', 5, 'abc', fileId: 'f'),
+          replyTo: preview,
+        ),
+        Outgoing(
+          '1',
+          'a',
+          'forward',
+          '',
+          now,
+          forward: PendingForward(file, 'a'),
+          replyTo: preview,
+        ),
+      ]) {
+        final retry = Outgoing.fromJson(jsonDecode(jsonEncode(item)));
+        expect(retry.body, item.body);
+        expect(retry.body['replyToMessageId'], '12');
+        expect(retry.body.containsKey('replyTo'), isFalse);
+        expect(retry.replyTo?.preview, preview.preview);
+      }
+      final nested = version(14, 0).withReply(preview);
+      expect(
+        ReplyPreview.fromMessage(nested).toJson().containsKey('replyTo'),
+        isFalse,
+      );
+      final recalled = version(14, 2, recall: true);
+      expect(
+        Message.fromJson({...recalled.toJson(), 'replyTo': preview.toJson()})
+            .replyTo,
+        isNull,
+      );
+    },
+  );
+
+  test('original edits and recall refresh quotes across pages, stale arrivals and restart', () async {
+    final root = await Directory.systemTemp.createTemp('tr-replies-');
+    var cache = MessageCache(root);
+    addTearDown(() async {
+      cache.close();
+      await root.delete(recursive: true);
+    });
+    final room = Conversation.fromJson(summary(latest: 70));
+    final other = Conversation.fromJson(
+      summary(latest: 70, membership: 'other'),
+    );
+    final timeline = Timeline(room);
+    final target = version(1, 0);
+    final quote = ReplyPreview.fromMessage(target);
+    final reply = version(65, 0).withReply(quote);
+    timeline.merge([reply]);
+    timeline.replying = quote;
+    expect(cache.put(room, [reply]), isTrue);
+    expect(cache.put(other, [reply]), isTrue);
+    final edited = version(1, 3);
+    timeline.applyVersion(edited);
+    expect(timeline.messages.single.replyTo?.text, edited.text);
+    expect(timeline.replying?.text, edited.text);
+    expect(cache.put(room, [edited]), isTrue);
+    expect(cache.read(room, 65, 65)[65]!.replyTo?.text, edited.text);
+    final recalled = version(1, 4, recall: true);
+    timeline.applyVersion(recalled);
+    timeline.merge([reply]);
+    expect(timeline.messages.single.replyTo?.recalled, isTrue);
+    expect(
+      cache.put(room, [
+        recalled,
+        edited,
+        reply,
+        version(70, 0).withReply(quote),
+      ]),
+      isTrue,
+    );
+    cache.close();
+    cache = MessageCache(root);
+    for (final seq in [65, 70]) {
+      final loaded = cache.read(room, seq, seq)[seq]!;
+      expect(loaded.replyTo?.preview, '[消息已撤回]');
+      expect(loaded.replyTo?.text, isEmpty);
+      expect(loaded.changeSeq, 0);
+    }
+    expect(cache.read(other, 65, 65)[65]!.replyTo?.preview, target.preview);
+  });
+
   test(
     'forwarding checks both conversations, message version and delivery',
     () async {

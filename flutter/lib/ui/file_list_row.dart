@@ -1,7 +1,6 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 class FileListRow extends StatelessWidget {
   const FileListRow({
@@ -20,7 +19,7 @@ class FileListRow extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => ListTile(
+  Widget build(BuildContext context) => TrRow(
     onTap: onTap,
     leading: Container(
       width: 52,

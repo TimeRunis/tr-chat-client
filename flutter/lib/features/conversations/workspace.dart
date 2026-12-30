@@ -1,13 +1,10 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../ui/chat_colors.dart';
-import '../../ui/motion.dart';
 import '../../ui/message_banner.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
 import '../../ui/conversation_transition.dart';
 import '../chat/chat_view.dart';
 import 'cache_optimization_dialog.dart';
@@ -38,13 +35,13 @@ class AccountTheme extends StatelessWidget {
       final duration = disabled
           ? Duration.zero
           : Duration(milliseconds: chat.performance.durationMs);
-      final pages = AppPageTransitions(duration);
+      final pages = TrAppPageTransitions(duration);
       return ChatColors(
         values: colors,
         preset: preset,
         child: MediaQuery(
           data: media.copyWith(disableAnimations: disabled),
-          child: MotionScope(
+          child: TrMotionScope(
             duration: duration,
             child: Theme(
               data: chatTheme(preset, colors).copyWith(
@@ -88,9 +85,9 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   void _create(BuildContext source) =>
-      showPanel(context: source, builder: (_) => NewConversation(chat));
+      showTrPanel(context: source, builder: (_) => NewConversation(chat));
   Future<void> _logout() async {
-    if (await confirm(
+    if (await showTrConfirm(
           context,
           '退出登录？',
           '本机将保留聊天记录、附件缓存和待发消息。重新登录此账号后可继续查看。未发送的草稿会丢失。',
@@ -177,15 +174,19 @@ class _WorkspaceState extends State<Workspace> {
       final wide = width >= 720;
       final active = chat.active;
       final showList = !wide || !collapsed;
-      final sidebarWidth = width >= 900 ? 304.0 : 268.0;
+      final sidebarWidth = (width >= 900 ? 304.0 : 268.0) * 1.25;
       if (!showList || active != flight?.timeline || wide != flight?.wide) {
         flight = null;
       }
       final leading = wide
           ? (collapsed
-                ? ToolButton(LucideIcons.panelLeft, '展开侧栏', _toggle)
+                ? TrToolButton(LucideIcons.panelLeft, '展开侧栏', _toggle)
                 : null)
-          : ToolButton(LucideIcons.arrowLeft, '返回会话', () => chat.select(null));
+          : TrToolButton(
+              LucideIcons.arrowLeft,
+              '返回会话',
+              () => chat.select(null),
+            );
       final sidebar = Sidebar(
         chat,
         create: _create,
@@ -355,14 +356,15 @@ class _WorkspaceState extends State<Workspace> {
                                             left: 8,
                                             child: leading,
                                           ),
-                                        EmptyView(
+                                        TrEmptyView(
                                           chat.localOnly ? '查看聊天记录' : '开始聊天',
+                                          icon: LucideIcons.messagesSquare,
                                           hint: chat.localOnly
                                               ? '从侧栏选择会话，查看已缓存的消息和文件'
                                               : '从左侧选择会话，或发起新的聊天',
                                           action: chat.localOnly
                                               ? null
-                                              : PanelAnchor(
+                                              : TrPanelAnchor(
                                                   builder: (source) =>
                                                       FilledButton.icon(
                                                         onPressed: () =>

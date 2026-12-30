@@ -5,9 +5,34 @@ import 'mentions.dart';
 
 /// A page is authoritative. An out-of-order push must not move the catch-up cursor.
 class Timeline {
-  Timeline(this.room);
+  Timeline(this.room) {
+    _captureUnreadJump(room);
+  }
   Conversation room;
   final mentions = MentionQueue();
+  final replies = ReplyQueue();
+  int? unreadJumpSeq;
+  int unreadJumpCount = 0;
+  int _unreadJumpDismissedLatest = 0;
+
+  void _captureUnreadJump(Conversation source) {
+    if (unreadJumpSeq != null ||
+        source.unread <= 0 ||
+        source.latest <= _unreadJumpDismissedLatest) {
+      return;
+    }
+    unreadJumpSeq = source.read + 1 < source.visibleFrom
+        ? source.visibleFrom
+        : source.read + 1;
+    unreadJumpCount = source.unread;
+  }
+
+  void dismissUnreadJump() {
+    _unreadJumpDismissedLatest = room.latest;
+    unreadJumpSeq = null;
+    unreadJumpCount = 0;
+  }
+
   final _messages = SplayTreeMap<int, Message>();
   // Push and send acknowledgements may arrive ahead of a history request.
   // They are valid cache entries but cannot advance the continuous cursor yet.
@@ -15,6 +40,14 @@ class Timeline {
   // Changes can precede a history page, including one already in flight.
   // Keep them separate so neither the read cursor nor the list gains holes.
   final _changes = <int, Message>{};
+  final _replyRows = <String, Set<int>>{};
+  ReplyPreview? replying;
+  ReplyPreview? takeReply() {
+    final target = replying;
+    replying = null;
+    return target;
+  }
+
   final _recalled = <String>{};
   int completedChanges = 0;
   bool isRecalled(String messageId) => _recalled.contains(messageId);
@@ -50,27 +83,57 @@ class Timeline {
     final known = knownAt(m.seq);
     if (known == null) return m;
     if (m.addsFileHashTo(known)) return m;
+    // A target can change without changing the reply's own revision.
+    if (known.id == m.id &&
+        !known.recalled &&
+        known.changeSeq == m.changeSeq &&
+        m.replyTo != null &&
+        m.replyTo!.changeSeq > (known.replyTo?.changeSeq ?? -1)) {
+      return known.withReply(m.replyTo);
+    }
     return known.id != m.id || known.recalled || known.changeSeq >= m.changeSeq
         ? known
         : m;
   }
 
+  ReplyPreview? resolveReply(ReplyPreview? quote) {
+    if (quote == null || quote.seq < room.localFrom) return null;
+    return quote.refreshed(knownAt(quote.seq));
+  }
+
   Message applyVersion(Message m) {
     if (m.roomId != room.id || m.seq < room.visibleFrom) return m;
-    final current = latestVersion(m);
+    var current = latestVersion(m);
+    if (current.replyTo != null) {
+      current = current.withReply(resolveReply(current.replyTo));
+      if (current.replyTo case final quote?) {
+        (_replyRows[quote.id] ??= {}).add(current.seq);
+      }
+    }
     if (current.changeSeq == 0 && !current.recalled) {
       final known = knownAt(m.seq);
-      if (known == null || !current.addsFileHashTo(known)) return current;
+      if (known == null || identical(current, known)) return current;
     } else {
       if (current.recalled) _recalled.add(current.id);
       _changes[m.seq] = current;
+      if (replying?.id == current.id) replying = replying!.refreshed(current);
+      for (final seq in _replyRows[current.id] ?? const <int>{}) {
+        final reply = knownAt(seq);
+        if (reply == null || reply.replyTo?.id != current.id) continue;
+        _replaceRow(reply.withReply(reply.replyTo!.refreshed(current)));
+      }
     }
-    if (_messages.containsKey(m.seq)) _messages[m.seq] = current;
-    if (buffered.containsKey(m.seq)) buffered[m.seq] = current;
-    if (_window?.containsKey(m.seq) == true) _window![m.seq] = current;
-    if (_local?.containsKey(m.seq) == true) _local![m.seq] = current;
-    if (room.last?.id == current.id) room.last = current;
+    _replaceRow(current);
     return current;
+  }
+
+  void _replaceRow(Message m) {
+    if (_changes.containsKey(m.seq)) _changes[m.seq] = m;
+    if (_messages.containsKey(m.seq)) _messages[m.seq] = m;
+    if (buffered.containsKey(m.seq)) buffered[m.seq] = m;
+    if (_window?.containsKey(m.seq) == true) _window![m.seq] = m;
+    if (_local?.containsKey(m.seq) == true) _local![m.seq] = m;
+    if (room.last?.id == m.id) room.last = m;
   }
 
   Message? changedAt(int seq) => _changes[seq];
@@ -232,15 +295,21 @@ class Timeline {
     if (next.readOnly) {
       pending.clear();
       draft = '';
+      replying = null;
       mentions.discardRead(next.latest);
+      replies.discardRead(next.latest);
+      unreadJumpSeq = null;
+      unreadJumpCount = 0;
       room = next;
       return;
     }
     if (next.last case final m?) next.last = applyVersion(m);
+    if (replying != null && replying!.seq < next.visibleFrom) replying = null;
     if (next.read < room.read) {
       next.read = room.read;
       next.unread = next.latest <= room.read ? 0 : room.unread;
     }
     room = next;
+    _captureUnreadJump(room);
   }
 }

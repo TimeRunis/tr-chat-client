@@ -4,16 +4,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../features/conversations/time_label.dart';
-import '../ui/controls.dart';
 import '../ui/conversation_card.dart';
 import '../ui/tray_menu.dart';
 import '../domain/alerts.dart';
 import '../domain/models.dart';
-import '../ui/theme.dart';
 import 'chat_controller.dart';
 
 class TrayUnread {
@@ -148,12 +145,18 @@ class DesktopTray {
   String? _mention(Conversation room) => chat.alerts.settings.preview
       ? chat.repo.rooms[room.id]?.mentions.after(room.read)?.text
       : null;
+  String? _reply(Conversation room) => chat.alerts.settings.preview
+      ? chat.repo.rooms[room.id]?.replies.after(room.read)?.preview
+      : null;
   String _preview(Conversation room) {
     if (!chat.alerts.settings.preview) return '新消息';
     final mention = _mention(room);
-    final text = mention == null
-        ? room.last?.preview ?? '新消息'
-        : '[有人@我] $mention';
+    final reply = _reply(room);
+    final text = mention != null
+        ? '[有人@我] $mention'
+        : reply != null
+        ? '[有人回复我] $reply'
+        : room.last?.preview ?? '新消息';
     return text.characters.take(72).toString().replaceAll(RegExp(r'\s+'), ' ');
   }
 
@@ -179,7 +182,7 @@ class DesktopTray {
   }
 
   Widget _avatar(Conversation room, ui.Image? image, double size) {
-    final avatar = Avatar(
+    final avatar = TrAvatar(
       room.title,
       size: size,
       icon: room.group ? LucideIcons.usersRound : null,
@@ -198,7 +201,7 @@ class DesktopTray {
       clipBehavior: Clip.none,
       children: [
         avatar,
-        Positioned(right: -1, bottom: -1, child: PresenceDot(online)),
+        Positioned(right: -1, bottom: -1, child: TrPresenceDot(online)),
       ],
     );
   }
@@ -255,7 +258,7 @@ class DesktopTray {
                 time: listLabel(room.activeAt),
                 preview: _preview(room),
                 unread: room.unread,
-                mentioned: _mention(room) != null,
+                mentioned: _mention(room) != null || _reply(room) != null,
               ),
           ],
         ),

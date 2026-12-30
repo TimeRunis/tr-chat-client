@@ -4,6 +4,10 @@ import 'package:unorm_dart/unorm_dart.dart' as unicode;
 
 enum RegistrationMode { open, invite, closed }
 
+String accountKey(String account) => unicode
+    .nfc(account.trim())
+    .replaceAllMapped(RegExp('[A-Z]'), (m) => m[0]!.toLowerCase());
+
 class Registration {
   Registration({
     required String account,

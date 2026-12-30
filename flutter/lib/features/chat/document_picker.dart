@@ -1,14 +1,11 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../data/chat_api.dart';
 import '../../data/document_folder.dart';
 import '../../data/local_files.dart';
 import '../../domain/models.dart';
-import '../../ui/controls.dart';
-import '../../ui/fast_scroll_view.dart';
 import '../../ui/file_card.dart';
-import '../../ui/theme.dart';
 
 class DocumentPicker extends StatefulWidget {
   const DocumentPicker({super.key, this.choose = DocumentFolder.choose});
@@ -52,11 +49,12 @@ class _DocumentPickerState extends State<DocumentPicker> {
   @override
   Widget build(BuildContext context) {
     final files = folder?.files;
+    final rowGap = context.trAdaptive.space(12);
     return PopScope(
       canPop: !busy,
       child: Scaffold(
         appBar: AppBar(
-          title: Text('选择文件', style: context.ui.title),
+          title: TrText('选择文件', style: context.ui.title),
           actions: [
             TextButton(
               onPressed: busy ? null : () => run(LocalFiles.pick),
@@ -68,11 +66,12 @@ class _DocumentPickerState extends State<DocumentPicker> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 760),
-              child: Column(
+              child: TrColumn(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (error != null) ErrorLine(error!),
+                  if (error != null) TrErrorLine(error!),
                   if (files != null)
-                    ListTile(
+                    TrRow(
                       leading: const Icon(LucideIcons.folderOpen),
                       title: Text('当前文件夹 · ${files.length} 个文件'),
                       trailing: TextButton(
@@ -80,12 +79,11 @@ class _DocumentPickerState extends State<DocumentPicker> {
                         child: const Text('切换文件夹'),
                       ),
                     ),
-                  const Divider(),
                   Expanded(
                     child: busy
-                        ? const Busy()
+                        ? const TrBusy()
                         : files == null
-                        ? EmptyView(
+                        ? TrEmptyView(
                             '从文件夹选择',
                             hint: '打开文件夹后，可拖动右侧滑块快速定位文件。也可以用右上角的系统选择器直接选取单个文件。',
                             icon: LucideIcons.folderOpen,
@@ -95,29 +93,34 @@ class _DocumentPickerState extends State<DocumentPicker> {
                             ),
                           )
                         : files.isEmpty
-                        ? const EmptyView('当前目录没有文件', icon: LucideIcons.file)
-                        : FastScrollView(
+                        ? const TrEmptyView('当前目录没有文件', icon: LucideIcons.file)
+                        : TrFastScrollView(
                             key: ObjectKey(folder),
                             slivers: [
                               SliverFixedExtentList.builder(
-                                itemExtent: 72,
+                                itemExtent:
+                                    context.trAdaptive.componentSize(72) +
+                                    rowGap,
                                 itemCount: files.length,
                                 itemBuilder: (context, index) {
                                   final doc = files[index];
-                                  return ListTile(
-                                    leading: const Icon(LucideIcons.file),
-                                    title: Text(
-                                      doc.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                  return Padding(
+                                    padding: EdgeInsets.only(bottom: rowGap),
+                                    child: TrRow(
+                                      leading: const Icon(LucideIcons.file),
+                                      title: Text(
+                                        doc.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: doc.size == null
+                                          ? null
+                                          : Text(
+                                              readableSize(doc.size!),
+                                              style: context.ui.caption,
+                                            ),
+                                      onTap: () => run(() => folder!.read(doc)),
                                     ),
-                                    subtitle: doc.size == null
-                                        ? null
-                                        : Text(
-                                            readableSize(doc.size!),
-                                            style: context.ui.caption,
-                                          ),
-                                    onTap: () => run(() => folder!.read(doc)),
                                   );
                                 },
                               ),

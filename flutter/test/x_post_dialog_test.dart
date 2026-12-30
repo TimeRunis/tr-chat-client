@@ -8,7 +8,7 @@ import 'package:tr_chat/domain/offline_download.dart';
 import 'package:tr_chat/domain/timeline.dart';
 import 'package:tr_chat/domain/x_post.dart';
 import 'package:tr_chat/features/chat/x_post_dialog.dart';
-import 'package:tr_chat/ui/theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import 'support/fixtures.dart';
 
@@ -18,13 +18,13 @@ class _XPostApi extends PreviewApi {
 
   @override
   Future<XPost> resolveXPost(String url) async => const XPost('', [
-        XPostMedia(
-          type: 'video',
-          url: 'https://media.example.test/post.mp4',
-          previewImageUrl: '',
-          previewProxyUrl: '',
-        ),
-      ]);
+    XPostMedia(
+      type: 'video',
+      url: 'https://media.example.test/post.mp4',
+      previewImageUrl: '',
+      previewProxyUrl: '',
+    ),
+  ]);
 
   @override
   Future<OfflineDownload> createOfflineDownload(
@@ -48,8 +48,7 @@ class _XPostApi extends PreviewApi {
   Future<({List<OfflineDownload> items, String? next})> offlineDownloads({
     String? before,
     int limit = 50,
-  }) async =>
-      (items: const <OfflineDownload>[], next: null);
+  }) async => (items: const <OfflineDownload>[], next: null);
 }
 
 void main() {
@@ -72,7 +71,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          theme: const Palette(false).theme,
+          theme: trTheme(),
           home: Builder(
             builder: (context) => TextButton(
               onPressed: () => showDialog<void>(

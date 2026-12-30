@@ -1,18 +1,16 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
 import 'time_label.dart';
 import '../chat/chat_avatar.dart';
 import '../groups/join_requests.dart';
 
 void showInbox(BuildContext context, ChatController chat) {
   chat.refreshInbox(reviews: true);
-  showPanel(context: context, builder: (_) => InvitationInbox(chat));
+  showTrPanel(context: context, builder: (_) => InvitationInbox(chat));
 }
 
 String applicationStatus(Invitation invitation, String me) =>
@@ -54,7 +52,7 @@ class _InvitationInboxState extends State<InvitationInbox> {
         Row(
           children: [
             if (i.group && i.inviterAvatarUrl == null)
-              Avatar(i.title, icon: LucideIcons.usersRound, size: 42)
+              TrAvatar(i.title, icon: LucideIcons.usersRound, size: 42)
             else
               ChatAvatar(chat, i.inviter, i.inviterAvatarUrl, size: 42),
             const SizedBox(width: 12),
@@ -93,7 +91,7 @@ class _InvitationInboxState extends State<InvitationInbox> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              if (busy == i.id) const Busy(),
+              if (busy == i.id) const TrBusy(),
               TextButton(
                 onPressed: busy == null ? () => decide(i, false) : null,
                 child: const Text('拒绝'),
@@ -111,12 +109,12 @@ class _InvitationInboxState extends State<InvitationInbox> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: chat,
-    builder: (context, _) => PanelDialog(
+    builder: (context, _) => TrPanelDialog(
       '收件箱',
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PanelAnchor(
+          TrPanelAnchor(
             builder: (source) => TextButton(
               onPressed: chat.localOnly
                   ? null
@@ -125,9 +123,8 @@ class _InvitationInboxState extends State<InvitationInbox> {
             ),
           ),
           for (final group in chat.managedGroups)
-            PanelAnchor(
-              builder: (source) => ListTile(
-                contentPadding: EdgeInsets.zero,
+            TrPanelAnchor(
+              builder: (source) => TrRow(
                 leading: Badge(
                   isLabelVisible: chat.groupsAwaitingReview.contains(
                     group.room.id,
@@ -153,17 +150,17 @@ class _InvitationInboxState extends State<InvitationInbox> {
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(text, style: context.ui.caption),
             ),
-          if (error != null) ErrorLine(error!),
+          if (error != null) TrErrorLine(error!),
           if (chat.inboxError != null)
-            ErrorLine(chat.inboxError!, retry: chat.refreshInbox),
+            TrErrorLine(chat.inboxError!, retry: chat.refreshInbox),
           if (chat.inbox.isEmpty &&
               chat.inboxError == null &&
               chat.inboxNotices.isEmpty &&
               chat.managedGroups.isEmpty)
             if (chat.loadingInbox)
-              const Busy()
+              const TrBusy()
             else
-              const EmptyView(
+              const TrEmptyView(
                 '暂无待处理事项',
                 icon: LucideIcons.inbox,
                 hint: '私聊申请、入群邀请和审批会显示在这里',

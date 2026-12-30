@@ -1,9 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter/services.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
-import 'theme.dart';
-import 'motion.dart';
 import 'chat_colors.dart';
 
 class Composer extends StatefulWidget {
@@ -269,7 +267,7 @@ class AttachmentTray extends StatelessWidget {
             children: [
               Icon(icon, size: 30, color: context.accent),
               const SizedBox(height: 10),
-              Text(label, style: context.ui.caption.copyWith(fontSize: 13)),
+              TrText(label, style: context.ui.caption.copyWith(fontSize: 13)),
             ],
           ),
         ),

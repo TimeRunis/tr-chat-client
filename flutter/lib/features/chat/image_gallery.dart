@@ -1,16 +1,13 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
 import '../../ui/file_card.dart';
 import '../../ui/message_scroll.dart';
-import '../../ui/theme.dart';
 import '../../ui/transitions.dart';
-import '../../ui/motion.dart';
 import 'attachment_view.dart';
 import 'thumbnail.dart';
 
@@ -367,12 +364,12 @@ class _ImageGalleryState extends State<ImageGallery> {
 
   @override
   Widget build(BuildContext context) => Theme(
-    data: const Palette(true).theme,
+    data: trTheme(dark: true),
     child: Scaffold(
       backgroundColor: Colors.black,
       appBar: expired ? AppBar(backgroundColor: Colors.black) : null,
       body: expired
-          ? EmptyView(
+          ? TrEmptyView(
               widget.chat.repo.owns(widget.timeline) ? '消息已撤回' : '当前会话已失效',
             )
           : ScrollConfiguration(

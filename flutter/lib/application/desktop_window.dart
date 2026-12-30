@@ -2,12 +2,15 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import 'chat_controller.dart';
 import 'desktop_tray.dart';
+import '../ui/controls.dart';
 import '../ui/window_frame.dart';
 import '../ui/tray_menu.dart';
-import '../ui/controls.dart';
+
+import '../ui/feedback.dart';
 
 class WindowPreferences {
   const WindowPreferences(this.close, this.minimizeToTray);
@@ -136,7 +139,7 @@ class _DesktopWindowState extends State<DesktopWindow> {
       }
       if (!mounted || !root.mounted) return;
       if (action == WindowCloseAction.ask) {
-        final choice = await showPanel<WindowCloseChoice>(
+        final choice = await showTrPanel<WindowCloseChoice>(
           context: root,
           builder: (_) => const WindowCloseDialog(),
         );
@@ -147,8 +150,7 @@ class _DesktopWindowState extends State<DesktopWindow> {
             await WindowPreferences.setClose(action);
           } on PlatformException {
             if (mounted) {
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(const SnackBar(content: Text('无法保存关闭偏好，请重试')));
+              showFeedback(context, '无法保存关闭偏好，请重试');
             }
             return;
           }
@@ -158,8 +160,7 @@ class _DesktopWindowState extends State<DesktopWindow> {
       if (action == WindowCloseAction.quit) {
         await channel.invokeMethod<void>('quit');
       } else if (await channel.invokeMethod<bool>('hide') != true && mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('系统托盘暂时不可用，窗口已保持打开')));
+        showFeedback(context, '系统托盘暂时不可用，窗口已保持打开');
       }
     } finally {
       asking = false;
@@ -183,11 +184,34 @@ class _DesktopWindowState extends State<DesktopWindow> {
   }
 
   @override
-  Widget build(BuildContext context) => WindowFrame(
-    maximized: maximized,
-    onMinimize: () => channel.invokeMethod<void>('minimize'),
-    onToggle: () => channel.invokeMethod<void>('toggle'),
-    onClose: () => channel.invokeMethod<void>('close'),
-    child: widget.child,
-  );
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    // The framework frame no longer shrinks the child's MediaQuery or wraps
+    // the navigator in an Overlay; keep both here so layouts below the
+    // caption see the reduced height and caption tooltips can cross into the
+    // conversation area. FrameHit in win32_window.cpp mirrors 42/138.
+    final bar = context.trAdaptive.componentSize(42);
+    return Overlay.wrap(
+      child: MediaQuery(
+        data: media.copyWith(
+          size: Size(
+            media.size.width,
+            (media.size.height - bar).clamp(0.0, double.infinity),
+          ),
+        ),
+        child: TrWindowFrame(
+          title: 'TR Chat',
+          leading: const BrandMark(size: 22),
+          isMaximized: maximized,
+          // The frame squares the corners itself while maximized and
+          // restores the default 8px radius afterwards; DWM clips at its
+          // own ~8px corner, so a larger drawn radius would leave lenses.
+          onMinimize: () => channel.invokeMethod<void>('minimize'),
+          onToggleMaximize: () => channel.invokeMethod<void>('toggle'),
+          onClose: () => channel.invokeMethod<void>('close'),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
 }

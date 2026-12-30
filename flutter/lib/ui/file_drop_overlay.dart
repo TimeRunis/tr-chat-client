@@ -1,7 +1,5 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
-
-import 'theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 class AvatarDropOverlay extends StatelessWidget {
   const AvatarDropOverlay({super.key});
@@ -52,7 +50,7 @@ class FileDropOverlay extends StatelessWidget {
               else
                 Icon(LucideIcons.fileUp, size: 36, color: ui.ink),
               const SizedBox(height: 14),
-              Text(
+              TrText(
                 preparing ? '正在准备文件…' : '松开预览发给「$recipient」的附件',
                 style: ui.title,
                 textAlign: TextAlign.center,
@@ -61,7 +59,7 @@ class FileDropOverlay extends StatelessWidget {
               ),
               if (!preparing) ...[
                 const SizedBox(height: 6),
-                Text(
+                TrText(
                   original ? '已预选原图上传' : '按住 Shift 松开可预选原图上传',
                   style: ui.caption,
                 ),

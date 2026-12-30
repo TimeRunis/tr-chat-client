@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
@@ -14,6 +15,7 @@ import '../domain/models.dart';
 import '../domain/network_settings.dart';
 import '../domain/registration.dart';
 import 'chat_controller.dart';
+import 'update_schedule.dart';
 
 class SessionController extends ChangeNotifier {
   SessionController(
@@ -32,19 +34,41 @@ class SessionController extends ChangeNotifier {
   bool get _ownsSession => windows?.primary ?? true;
   final Future<Directory?> Function(String key) cacheDirectory;
   final DeviceStore store;
+  late final updates = UpdateSchedule(store, network: () => network);
   late final caches = AccountCaches(store, cacheDirectory);
   late final _logins = SavedLogins(store);
   bool _secondaryWindow = false;
   bool get secondaryWindow => _secondaryWindow;
-  Future<SavedLogin?> savedLogin() async {
-    if (secondaryWindow) return null;
-    return _logins.read(parseServer(address));
+  Future<List<SavedLogin>> savedLogins() async {
+    final server = parseServer(address);
+    final entries = await _logins.read(server);
+    if (secondaryWindow) {
+      final value = await store.read(_key);
+      if (value != null) {
+        final active = jsonDecode(value) as Json;
+        if (active['server'] == server.toString()) {
+          final account = active['account'] as String?;
+          if (account == null) return [];
+          final key = accountKey(account);
+          entries.removeWhere((e) => accountKey(e.account) == key);
+        }
+      }
+    }
+    return entries;
   }
 
-  Future<void> forgetLogin() async {
-    if (secondaryWindow) return;
-    await _logins.forget(parseServer(address));
+  Future<Map<String, SavedLoginAvatar>> savedLoginAvatars() =>
+      _logins.readAvatars(parseServer(address));
+
+  Future<SavedLogin?> savedLogin() async {
+    final recent = (await savedLogins()).firstOrNull;
+    return recent?.password == null ? null : recent;
   }
+
+  Future<void> forgetLogin(String account, {required bool removeAccount}) =>
+      removeAccount
+      ? _logins.forget(parseServer(address), account)
+      : _logins.changePassword(parseServer(address), account, null);
 
   final ChatApi Function(Uri server, [String? token])? _factory;
   Uri? _proxy;
@@ -178,7 +202,7 @@ class SessionController extends ChangeNotifier {
           .firstOrNull;
       final user = Person(id, saved?.name ?? device['displayName'] ?? '用户 $id');
       final account = await caches.register(address, user, legacyKey: key);
-      await _start(client, user, account, restoreLocal: true);
+      await _start(client, user, account, login: login, restoreLocal: true);
     } on ChatError catch (e) {
       canRestore = e.status != 401;
       error = e.message;
@@ -239,23 +263,29 @@ class SessionController extends ChangeNotifier {
       final result = await client.login(account.trim(), password);
       if (windows != null) await caches.load();
       final accountCache = await caches.register(address, result.user);
-      // Additional windows keep their login in memory. They must never
-      // replace the first window's saved credentials or connection settings.
+      // All windows can remember their own account. Only the primary window
+      // owns the restorable session token and connection settings.
+      await _logins.save(
+        uri,
+        account,
+        remember ? password : null,
+        primary: _ownsSession,
+      );
       if (_ownsSession) {
-        if (remember) await _logins.save(uri, account.trim(), password);
         await store.write(
           _key,
           jsonEncode({
             'server': address,
             'user': result.user.id,
             'displayName': result.user.name,
-            if (windows != null) 'account': account.trim(),
+            'account': account.trim(),
             'queue': accountCache.key,
             'token': result.token,
           }),
         );
       }
-      await _start(client, result.user, accountCache);
+      await _start(client, result.user, accountCache, login: account.trim());
+      unawaited(_cacheLoginAvatar(uri, account.trim(), result.user, client));
     } on ChatError catch (e) {
       error = e.message;
     } catch (_) {
@@ -271,10 +301,37 @@ class SessionController extends ChangeNotifier {
     }
   }
 
+  Future<void> _cacheLoginAvatar(
+    Uri server,
+    String account,
+    Person user,
+    ChatApi client,
+  ) async {
+    final url = user.avatarUrl;
+    if (url == null) {
+      await _logins.saveAvatar(server, account, null, null);
+      return;
+    }
+    Uint8List? bytes;
+    try {
+      bytes = await client.files
+          .avatar(url)
+          .timeout(const Duration(seconds: 5));
+    } on Exception {
+      // Keep the URL and refresh the bytes on a later successful login.
+    }
+    try {
+      await _logins.saveAvatar(server, account, url, bytes);
+    } on Exception {
+      // Avatar caching must never affect an already successful login.
+    }
+  }
+
   Future<void> _start(
     ChatApi api,
     Person user,
     CachedAccount account, {
+    required String? login,
     bool restoreLocal = false,
   }) async {
     final key = account.key;
@@ -295,10 +352,13 @@ class SessionController extends ChangeNotifier {
       () => signOut(expired: true),
       restoreLocal: restoreLocal,
       onPasswordChanged: (password) async {
-        if (!_ownsSession) return;
-        final server = parseServer(address);
-        final saved = await _logins.read(server);
-        if (saved != null) await _logins.save(server, saved.account, password);
+        if (login != null) {
+          await _logins.changePassword(
+            parseServer(account.server),
+            login,
+            password,
+          );
+        }
       },
     );
     repo.restore();

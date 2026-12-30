@@ -1,22 +1,22 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
 import '../../ui/bubble_menu.dart';
-import '../../ui/controls.dart';
 import '../../ui/file_card.dart';
 import '../../ui/file_list_row.dart';
-import '../../ui/fast_scroll_view.dart';
 import '../../ui/media_tile.dart';
 import '../../ui/message_scroll.dart';
-import '../../ui/theme.dart';
+import '../../ui/spaced_sliver_list.dart';
 import '../chat/forward_message.dart';
 import '../chat/image_gallery.dart';
 import '../chat/thumbnail.dart';
 import '../conversations/time_label.dart';
+
+import '../../ui/feedback.dart';
 
 enum _FileAction { forward, locate }
 
@@ -215,8 +215,7 @@ class _GroupFilesState extends State<GroupFiles> {
     );
     if (!mounted || action == null || !chat.repo.owns(timeline)) return;
     if (timeline.isRecalled(item.messageId)) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('消息已撤回')));
+      showFeedback(context, '消息已撤回');
       return;
     }
     switch (action) {
@@ -256,7 +255,7 @@ class _GroupFilesState extends State<GroupFiles> {
               messageId: item.messageId,
             )
           : null,
-      subtitle: Text(
+      subtitle: TrText(
         [
           if (file.isInvalid) '附件已失效',
           item.senderName,
@@ -266,22 +265,19 @@ class _GroupFilesState extends State<GroupFiles> {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: Text(listLabel(item.sent), style: context.ui.caption),
+      trailing: TrText(listLabel(item.sent), style: context.ui.caption),
     );
   }
 
   Widget content() {
-    if (!chat.repo.owns(timeline)) return const EmptyView('群聊已失效');
+    if (!chat.repo.owns(timeline)) return const TrEmptyView('群聊已失效');
     final list = current;
-    return Column(
+    return TrColumn(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Tabs(const ['全部', '图片', '视频', '文件'], category.index, select),
-        ),
-        const Divider(),
+        TrTabs(const ['全部', '图片', '视频', '文件'], category.index, select),
         if (list.error != null)
-          ErrorLine(
+          TrErrorLine(
             list.error!,
             retry: () => load(refresh: list.cursor == null),
           ),
@@ -291,15 +287,16 @@ class _GroupFilesState extends State<GroupFiles> {
                   list.loaded &&
                   list.cursor == null &&
                   !list.busy
-              ? EmptyView(
+              ? TrEmptyView(
                   local ? '本机暂无已缓存附件' : '暂无附件',
                   icon: LucideIcons.folderOpen,
                 )
-              : FastScrollView(
+              : TrFastScrollView(
                   key: PageStorageKey((category, list.grid)),
                   slivers: [
                     if (media && list.grid)
                       MediaGrid(
+                        padding: EdgeInsets.zero,
                         count: list.items.length,
                         builder: (_, i) {
                           final item = list.items[i];
@@ -322,7 +319,7 @@ class _GroupFilesState extends State<GroupFiles> {
                         },
                       )
                     else
-                      SliverList.builder(
+                      SpacedSliverList(
                         itemCount: list.items.length,
                         itemBuilder: (_, i) =>
                             withActions(list.items[i], row(list.items[i])),
@@ -331,7 +328,7 @@ class _GroupFilesState extends State<GroupFiles> {
                       const SliverToBoxAdapter(
                         child: Padding(
                           padding: EdgeInsets.all(24),
-                          child: Busy(),
+                          child: TrBusy(),
                         ),
                       )
                     else if (list.cursor != null && list.error == null)
@@ -346,7 +343,7 @@ class _GroupFilesState extends State<GroupFiles> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(
+      title: TrText(
         chat.localOnly || timeline.room.readOnly
             ? '已缓存文件'
             : timeline.room.group
@@ -357,13 +354,13 @@ class _GroupFilesState extends State<GroupFiles> {
       backgroundColor: context.ui.canvas,
       actions: [
         if (chat.repo.owns(timeline) && media)
-          ToolButton(
+          TrToolButton(
             current.grid ? LucideIcons.list : LucideIcons.layoutGrid,
             current.grid ? '切换为列表' : '切换为网格',
             () => setState(() => current.grid = !current.grid),
           ),
         if (chat.repo.owns(timeline))
-          ToolButton(
+          TrToolButton(
             LucideIcons.refreshCw,
             timeline.room.group ? '刷新群文件' : '刷新私聊文件',
             current.busy ? null : () => load(refresh: true),

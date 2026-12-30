@@ -1,8 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../domain/file_size.dart';
-import 'theme.dart';
 
 export '../domain/file_size.dart';
 
@@ -41,14 +40,14 @@ class FileCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
             child: Row(
               children: [
-                Icon(icon, size: 24, color: ui.muted),
+                TrIcon(icon, size: 24, color: ui.muted),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
+                      TrText(
                         name,
                         style: TextStyle(
                           color: ui.ink,
@@ -59,7 +58,7 @@ class FileCard extends StatelessWidget {
                         maxLines: 2,
                       ),
                       const SizedBox(height: 4),
-                      Text(
+                      TrText(
                         [readableSize(size), ?action].join(' · '),
                         style: ui.caption,
                       ),
@@ -80,7 +79,7 @@ class FileCard extends StatelessWidget {
                 else if (onTap != null)
                   Padding(
                     padding: const EdgeInsets.all(8),
-                    child: Icon(
+                    child: TrIcon(
                       LucideIcons.arrowDownToLine,
                       size: 16,
                       color: ui.muted,

@@ -1,11 +1,10 @@
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../domain/models.dart';
-import '../../ui/controls.dart';
 
 /// Resolve an authenticated, versioned photo without giving UI widgets a token.
 class ChatAvatar extends StatefulWidget {
@@ -74,7 +73,7 @@ class _ChatAvatarState extends State<ChatAvatar> {
           bottom: -1,
           child: ListenableBuilder(
             listenable: widget.chat,
-            builder: (_, _) => PresenceDot(widget.chat.isOnline(id)),
+            builder: (_, _) => TrPresenceDot(widget.chat.isOnline(id)),
           ),
         ),
       ],
@@ -84,12 +83,12 @@ class _ChatAvatarState extends State<ChatAvatar> {
   Widget _photo() {
     final icon = widget.group ? LucideIcons.usersRound : null;
     if (photo == null) {
-      return Avatar(widget.name, size: widget.size, icon: icon);
+      return TrAvatar(widget.name, size: widget.size, icon: icon);
     }
     return FutureBuilder<Uint8List>(
       key: ValueKey(widget.url),
       future: photo,
-      builder: (_, result) => Avatar(
+      builder: (_, result) => TrAvatar(
         widget.name,
         icon: icon,
         size: widget.size,

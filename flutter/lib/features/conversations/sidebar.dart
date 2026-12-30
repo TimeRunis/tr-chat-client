@@ -1,17 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/live_connection.dart' as live;
 import '../../data/local_files.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
 import '../../ui/conversation_card.dart';
-import '../../ui/motion.dart';
-import '../../ui/theme.dart';
-import '../../ui/menu_row.dart';
-import '../../ui/floating_filters.dart';
 import 'performance_page.dart';
 import 'general_page.dart';
 import 'about_page.dart';
@@ -87,7 +82,7 @@ class Sidebar extends StatelessWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
+                                  TrText(
                                     chat.me.name,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -102,7 +97,7 @@ class Sidebar extends StatelessWidget {
                                       ),
                                       const SizedBox(width: 5),
                                       Flexible(
-                                        child: Text(
+                                        child: TrText(
                                           label,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
@@ -121,21 +116,26 @@ class Sidebar extends StatelessWidget {
                   ),
                 ),
                 if (collapse != null)
-                  ToolButton(LucideIcons.panelLeft, '收起侧栏', collapse, size: 17),
+                  TrToolButton(
+                    LucideIcons.panelLeft,
+                    '收起侧栏',
+                    collapse,
+                    size: 17,
+                  ),
                 Badge.count(
                   count: chat.inboxCount,
                   isLabelVisible: chat.inboxCount > 0,
                   offset: const Offset(-1, 2),
-                  child: PanelAnchor(
-                    builder: (source) => ToolButton(
+                  child: TrPanelAnchor(
+                    builder: (source) => TrToolButton(
                       LucideIcons.inbox,
                       '收件箱',
                       chat.localOnly ? null : () => showInbox(source, chat),
                     ),
                   ),
                 ),
-                PanelAnchor(
-                  builder: (source) => ToolButton(
+                TrPanelAnchor(
+                  builder: (source) => TrToolButton(
                     LucideIcons.squarePen,
                     '新建会话',
                     chat.localOnly ? null : () => create(source),
@@ -162,7 +162,7 @@ class Sidebar extends StatelessWidget {
                   ),
                   suffixIconConstraints: const BoxConstraints(maxHeight: 40),
                   suffixIcon: switch (chat.repo.cache) {
-                    _ when value.text.isNotEmpty => ToolButton(
+                    _ when value.text.isNotEmpty => TrToolButton(
                       LucideIcons.x,
                       '清空搜索',
                       query.clear,
@@ -180,20 +180,20 @@ class Sidebar extends StatelessWidget {
             ),
           ),
           if (chat.error != null)
-            ErrorLine(chat.error!, retry: () => chat.sync(full: true)),
+            TrErrorLine(chat.error!, retry: () => chat.sync(full: true)),
           Expanded(
             child: ListenableBuilder(
               listenable: chat.performance,
-              builder: (_, _) => FloatingFilters(
+              builder: (_, _) => TrFloatingFilters(
                 [
-                  const FilterTab('全部', Icons.forum_rounded),
-                  FilterTab(
+                  const TrFilterTab('全部', Icons.forum_rounded),
+                  TrFilterTab(
                     '未读',
                     Icons.mark_chat_unread_rounded,
                     badge: unread,
                   ),
-                  const FilterTab('群聊', Icons.groups_rounded),
-                  const FilterTab('私聊', Icons.person_rounded),
+                  const TrFilterTab('群聊', Icons.groups_rounded),
+                  const TrFilterTab('私聊', Icons.person_rounded),
                 ],
                 filter,
                 onFilter,
@@ -226,10 +226,10 @@ class Sidebar extends StatelessWidget {
                         chat.syncing &&
                         all.isEmpty &&
                         !chat.offline) {
-                      return const Busy();
+                      return const TrBusy();
                     }
                     if (items.isEmpty) {
-                      return EmptyView(
+                      return TrEmptyView(
                         keyword.isNotEmpty
                             ? '没有匹配的会话'
                             : filter == 1
@@ -246,7 +246,7 @@ class Sidebar extends StatelessWidget {
                             : LucideIcons.messagesSquare,
                         action:
                             !chat.localOnly && filter != 1 && keyword.isEmpty
-                            ? PanelAnchor(
+                            ? TrPanelAnchor(
                                 builder: (source) => TextButton(
                                   onPressed: () => create(source),
                                   child: const Text('新建会话'),
@@ -311,7 +311,7 @@ class AccountDrawer extends StatelessWidget {
         ),
         transitionsBuilder: (_, animation, _, child) => Align(
           alignment: Alignment.centerLeft,
-          child: MotionBuilder(
+          child: TrMotionBuilder(
             animation: animation,
             child: child,
             builder: (t, child) => FractionalTranslation(
@@ -341,24 +341,17 @@ class AccountDrawer extends StatelessWidget {
     Future<void> select(String value, BuildContext source) async {
       if (value == 'downloads') {
         await openDownloads(source);
-        if (context.mounted && ModalRoute.isCurrentOf(context) == true) {
-          Navigator.pop(context);
-        }
         return;
       }
       if (value == 'account' || value == 'notifications') {
-        await showPanel<void>(
+        await showTrPanel<void>(
           context: source,
           builder: (_) => value == 'account'
               ? AccountInfoDialog(chat)
               : NotificationSettings(chat.alerts),
         );
-        if (context.mounted && ModalRoute.isCurrentOf(context) == true) {
-          Navigator.pop(context);
-        }
         return;
       }
-      Navigator.pop(context);
       if (value == 'about') {
         Navigator.push(
           context,
@@ -378,7 +371,9 @@ class AccountDrawer extends StatelessWidget {
       } else if (value == 'general') {
         Navigator.push(
           context,
-          MaterialPageRoute<void>(builder: (_) => const GeneralPage()),
+          MaterialPageRoute<void>(
+            builder: (_) => GeneralPage(chat.updates.proxies!),
+          ),
         );
       } else if (value == 'performance') {
         Navigator.push(
@@ -417,16 +412,16 @@ class AccountDrawer extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        TrText(
                           chat.me.name,
                           style: ui.title,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        Text('ID ${chat.me.id}', style: ui.caption),
+                        TrText('ID ${chat.me.id}', style: ui.caption),
                       ],
                     ),
                   ),
-                  ToolButton(
+                  TrToolButton(
                     LucideIcons.panelLeftClose,
                     '收起账号菜单',
                     () => Navigator.pop(context),
@@ -439,7 +434,7 @@ class AccountDrawer extends StatelessWidget {
               if (!chat.localOnly)
                 ('account', LucideIcons.userRoundPen, '账号信息'),
               ('notifications', LucideIcons.bell, '消息通知'),
-              if (Theme.of(context).platform == TargetPlatform.windows)
+              if (Theme.of(context).platform != TargetPlatform.iOS)
                 ('general', LucideIcons.settings, '通用设置'),
               ('appearance', LucideIcons.palette, '外观设置'),
               ('performance', LucideIcons.gauge, '性能设置'),
@@ -452,8 +447,8 @@ class AccountDrawer extends StatelessWidget {
               ('logout', LucideIcons.logOut, '退出登录'),
             ]) ...[
               if (id == 'logout') const Divider(height: 20),
-              PanelAnchor(
-                builder: (source) => MenuRow(
+              TrPanelAnchor(
+                builder: (source) => TrMenuRow(
                   text,
                   destructive: id == 'logout',
                   leading: Icon(icon, size: 18),
@@ -498,11 +493,14 @@ class ConversationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final room = timeline.room;
-    final mention = timeline.mentions.after(room.read);
+    final mention = room.group ? timeline.mentions.after(room.read) : null;
+    final reply = timeline.replies.after(room.read);
     final preview = room.readOnly
         ? '只读 · 仅保留本机记录'
         : mention != null
         ? '[有人@我] ${mention.text}'
+        : reply != null
+        ? '[有人回复我] ${reply.preview}'
         : timeline.draft.isNotEmpty && (!selected || !wide)
         ? '[草稿] ${timeline.draft}'
         : timeline.pending.isNotEmpty
@@ -523,7 +521,7 @@ class ConversationTile extends StatelessWidget {
           time: listLabel(room.activeAt),
           preview: preview,
           unread: room.unread,
-          mentioned: mention != null,
+          mentioned: mention != null || reply != null,
           selected: selected,
         ),
       ),

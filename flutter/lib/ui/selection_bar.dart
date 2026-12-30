@@ -1,7 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-
-import 'controls.dart';
-import 'theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 class SelectionBar extends StatelessWidget {
   const SelectionBar({
@@ -25,29 +23,39 @@ class SelectionBar extends StatelessWidget {
       border: Border.all(color: context.ui.line),
       borderRadius: BorderRadius.circular(22),
     ),
-    child: TextButtonTheme(
-      data: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          minimumSize: const Size(48, 40),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: TrText(
+            '已选 $count 条',
+            style: context.ui.caption,
+            autoContrast: false,
+          ),
         ),
-      ),
-      child: Row(
-        children: [
-          Expanded(child: Text('已选 $count 条', style: context.ui.caption)),
-          if (busy)
-            const Busy()
-          else ...[
-            TextButton(onPressed: cancel, child: const Text('取消')),
-            TextButton(onPressed: forward, child: const Text('转发')),
-            TextButton(
-              onPressed: recall,
-              style: TextButton.styleFrom(foregroundColor: context.ui.danger),
-              child: const Text('撤回'),
-            ),
-          ],
+        if (busy)
+          const TrBusy()
+        else ...[
+          TrButton(
+            '取消',
+            onPressed: cancel,
+            style: TrButtonStyle.ghost,
+            compact: true,
+          ),
+          TrButton(
+            '转发',
+            onPressed: forward,
+            style: TrButtonStyle.ghost,
+            compact: true,
+          ),
+          TrButton(
+            '撤回',
+            onPressed: recall,
+            style: TrButtonStyle.ghost,
+            foregroundColor: context.ui.danger,
+            compact: true,
+          ),
         ],
-      ),
+      ],
     ),
   );
 }

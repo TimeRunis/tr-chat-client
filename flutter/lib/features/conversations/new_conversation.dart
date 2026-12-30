@@ -1,15 +1,15 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
 import '../groups/history_policy.dart';
 import '../groups/friend_picker.dart';
 import '../groups/join_group.dart';
 import 'start_direct.dart';
+
+import '../../ui/feedback.dart';
 
 class NewConversation extends StatefulWidget {
   const NewConversation(this.chat, {super.key});
@@ -64,7 +64,7 @@ class _NewConversationState extends State<NewConversation> {
         members: people.map((p) => p.id).toList(),
       );
       if (mounted && people.isNotEmpty) {
-        widget.chat.inform('群聊已创建，等待成员确认邀请');
+        showFeedback(context, '群聊已创建，等待成员确认邀请');
       }
       if (mounted) Navigator.pop(context);
     } on ChatError catch (e) {
@@ -75,12 +75,14 @@ class _NewConversationState extends State<NewConversation> {
   }
 
   @override
-  Widget build(BuildContext context) => PanelDialog(
+  Widget build(BuildContext context) => TrPanelDialog(
     '新建会话',
-    Column(
+    TrColumn(
+      padding: EdgeInsets.zero,
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Tabs(const ['私聊', '群聊', '加入群聊'], tab, (v) {
+        TrTabs(const ['私聊', '群聊', '加入群聊'], tab, (v) {
           if (!busy) {
             setState(() {
               if (tab != v) userId.clear();
@@ -90,7 +92,6 @@ class _NewConversationState extends State<NewConversation> {
             });
           }
         }),
-        const SizedBox(height: 16),
         if (tab == 0)
           StartDirect(widget.chat)
         else if (tab == 2)
@@ -103,7 +104,6 @@ class _NewConversationState extends State<NewConversation> {
             maxLength: 100,
             decoration: const InputDecoration(hintText: '群名称', counterText: ''),
           ),
-          const SizedBox(height: 12),
           TextField(
             controller: userId,
             keyboardType: TextInputType.number,
@@ -113,7 +113,7 @@ class _NewConversationState extends State<NewConversation> {
             decoration: InputDecoration(
               hintText: '受邀成员用户 ID（选填）',
               prefixIcon: const Icon(LucideIcons.search, size: 18),
-              suffixIcon: ToolButton(
+              suffixIcon: TrToolButton(
                 LucideIcons.plus,
                 '加入邀请名单',
                 () => submit(addOnly: true),
@@ -131,29 +131,23 @@ class _NewConversationState extends State<NewConversation> {
                   }),
           ),
           if (people.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Wrap(
-                spacing: 6,
-                children: [
-                  for (final person in people)
-                    InputChip(
-                      label: Text(person.name),
-                      onDeleted: busy
-                          ? null
-                          : () => setState(() {
-                              people.remove(person);
-                              id = ChatApi.newId();
-                            }),
-                    ),
-                ],
-              ),
-            ),
-          if (people.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text('也可以在建群后邀请成员', style: context.ui.caption),
-            ),
+            Wrap(
+              spacing: context.trAdaptive.space(6),
+              children: [
+                for (final person in people)
+                  InputChip(
+                    label: Text(person.name),
+                    onDeleted: busy
+                        ? null
+                        : () => setState(() {
+                            people.remove(person);
+                            id = ChatApi.newId();
+                          }),
+                  ),
+              ],
+            )
+          else
+            Text('也可以在建群后邀请成员', style: context.ui.caption),
           HistorySetting(
             policy,
             busy
@@ -172,11 +166,10 @@ class _NewConversationState extends State<NewConversation> {
                     id = ChatApi.newId();
                   }),
           ),
-          if (error != null) ErrorLine(error!),
-          const SizedBox(height: 20),
+          if (error != null) TrErrorLine(error!),
           FilledButton(
             onPressed: busy ? null : submit,
-            child: busy ? const Busy() : const Text('创建群聊'),
+            child: busy ? const TrBusy() : const Text('创建群聊'),
           ),
         ],
       ],

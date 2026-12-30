@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/attachment_cache.dart';
@@ -13,12 +13,12 @@ import '../../data/local_files.dart';
 import '../../data/playback_stream.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
 import '../../ui/file_card.dart';
 import '../../ui/media_loading.dart';
-import '../../ui/theme.dart';
 import '../../ui/video_viewer.dart';
 import '../../ui/zoom_image.dart';
+
+import '../../ui/feedback.dart';
 
 class AttachmentView extends StatefulWidget {
   const AttachmentView(
@@ -274,27 +274,24 @@ class AttachmentViewState extends State<AttachmentView> {
       return;
     }
     if (local == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('请等待原图加载完成')));
+      showFeedback(context, '请等待原图加载完成');
       return;
     }
     setState(() => saving = true);
     try {
       if (await LocalFiles.save(local!, file.name) && mounted && !expired) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('文件已保存')));
+        showFeedback(context, '文件已保存');
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('保存失败，请选择其他位置')));
+        showFeedback(context, '保存失败，请选择其他位置');
       }
     } finally {
       if (mounted) setState(() => saving = false);
     }
   }
 
-  Widget fallback(String title) => EmptyView(
+  Widget fallback(String title) => TrEmptyView(
     title,
     icon: LucideIcons.file,
     hint: '${file.name} · ${readableSize(file.size)}',
@@ -306,11 +303,11 @@ class AttachmentViewState extends State<AttachmentView> {
   );
 
   Widget body() {
-    if (expired) return EmptyView(recalled ? '消息已撤回' : '当前会话已失效');
+    if (expired) return TrEmptyView(recalled ? '消息已撤回' : '当前会话已失效');
     if (streaming) {
       final source = playback;
       if (error != null) {
-        return EmptyView(
+        return TrEmptyView(
           error!,
           action: TextButton(onPressed: play, child: const Text('重试')),
         );
@@ -326,7 +323,7 @@ class AttachmentViewState extends State<AttachmentView> {
         fullscreen: fullscreen,
         covered: saving,
         onFullscreen: (v) => setState(() => fullscreen = v),
-        fallback: EmptyView(
+        fallback: TrEmptyView(
           '视频暂时无法播放',
           hint: '请检查连接或将原件保存到本机',
           icon: LucideIcons.videoOff,
@@ -340,7 +337,7 @@ class AttachmentViewState extends State<AttachmentView> {
       );
     }
     if (error != null) {
-      return EmptyView(
+      return TrEmptyView(
         error!,
         icon: LucideIcons.circleAlert,
         action: TextButton(onPressed: fetch, child: const Text('重新下载')),
@@ -348,7 +345,7 @@ class AttachmentViewState extends State<AttachmentView> {
     }
     if (local == null && preview == null) {
       if (widget.onZoom != null) return const MediaLoading();
-      return EmptyView(
+      return TrEmptyView(
         '正在下载 · ${(progress * 100).toInt()}%',
         hint: readableSize(file.size),
         action: SizedBox(
@@ -408,7 +405,7 @@ class AttachmentViewState extends State<AttachmentView> {
             ? null
             : AppBar(
                 backgroundColor: context.ui.canvas,
-                title: Text(
+                title: TrText(
                   expired ? '附件不可用' : file.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -416,7 +413,7 @@ class AttachmentViewState extends State<AttachmentView> {
                 ),
                 actions: [
                   if (local != null && !expired)
-                    ToolButton(
+                    TrToolButton(
                       LucideIcons.download,
                       '另存为',
                       saving ? null : save,
@@ -446,7 +443,7 @@ class AttachmentViewState extends State<AttachmentView> {
     return playing
         ? AnnotatedRegion(
             value: SystemUiOverlayStyle.light,
-            child: Theme(data: const Palette(true).theme, child: page),
+            child: Theme(data: trTheme(dark: true), child: page),
           )
         : page;
   }

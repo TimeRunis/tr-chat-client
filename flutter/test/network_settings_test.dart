@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tr_chat/application/session_controller.dart';
 import 'package:tr_chat/domain/network_settings.dart';
 import 'package:tr_chat/features/login/server_settings_page.dart';
-import 'package:tr_chat/ui/theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import 'support/fixtures.dart';
 
@@ -39,7 +39,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           navigatorKey: key,
-          theme: const Palette(false).theme,
+          theme: trTheme(),
           home: const Scaffold(),
         ),
       );

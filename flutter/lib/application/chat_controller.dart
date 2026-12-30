@@ -11,6 +11,7 @@ import '../data/chat_repository.dart';
 import '../data/device_notifications.dart';
 import '../data/live_connection.dart';
 import '../domain/models.dart';
+import '../domain/network_settings.dart';
 import '../domain/offline_download.dart';
 import '../domain/x_post.dart';
 import '../domain/timeline.dart';
@@ -48,7 +49,14 @@ class ChatController extends ChangeNotifier {
       _action(() => repo.api.addSticker(fileId));
   late final appearance = Appearance(repo.outbox);
   late final performance = PerformanceSettings(repo.outbox);
-  late final updates = UpdateSchedule(repo.outbox.store);
+  late final updates = UpdateSchedule(
+    repo.outbox.store,
+    network: () => NetworkSettings(
+      repo.api.server,
+      proxy: repo.api.proxy,
+      ignoreCertificate: repo.api.ignoreCertificate,
+    ),
+  );
   bool get _connectedInBackground => foreground || alerts.canRun;
   bool get localOnly => _localOnly;
   bool canSend(Timeline t) => !localOnly && repo.live(t);
@@ -87,7 +95,8 @@ class ChatController extends ChangeNotifier {
     try {
       await onPasswordChanged?.call(next);
     } on Exception {
-      inform('密码已修改，但本机保存的登录密码未能更新，请重新保存');
+      notice = '密码已修改，但本机保存的登录密码未能更新，请重新保存';
+      _notify();
     }
   }
 
@@ -148,11 +157,6 @@ class ChatController extends ChangeNotifier {
   int _inboxRevision = 0;
   final sentInvitations = <String, String>{};
   String? notice;
-
-  void inform(String text) {
-    notice = text;
-    _notify();
-  }
 
   void clearNotice(String text) {
     if (notice != text || closed) return;
@@ -670,7 +674,10 @@ class ChatController extends ChangeNotifier {
       await repo.refresh(full: detailed);
       if (closed) return;
       for (final t in repo.rooms.values) {
-        if (t != active) t.mentions.discardRead(t.room.read);
+        if (t != active) {
+          t.mentions.discardRead(t.room.read);
+          t.replies.discardRead(t.room.read);
+        }
         if (!t.room.group && !t.room.readOnly) {
           sentInvitations.removeWhere((_, id) => id == t.room.peer?.id);
         }
@@ -743,7 +750,10 @@ class ChatController extends ChangeNotifier {
         ...repo.rooms.values.where((t) => t != active),
       ]) {
         if (closed || localOnly) break;
-        if (t.room.unread == 0 || t.mentions.scannedThrough >= t.room.latest) {
+        final mentionsDone =
+            !t.room.group || t.mentions.scannedThrough >= t.room.latest;
+        final repliesDone = t.replies.scannedThrough >= t.room.latest;
+        if (t.room.unread == 0 || (mentionsDone && repliesDone)) {
           continue;
         }
         try {
@@ -763,6 +773,7 @@ class ChatController extends ChangeNotifier {
     final previous = active;
     if (id != _selected && previous != null) {
       previous.mentions.discardRead(previous.room.read);
+      previous.replies.discardRead(previous.room.read);
       previous.showLatest();
     }
     _selected = id;
@@ -817,6 +828,34 @@ class ChatController extends ChangeNotifier {
     t.error = null;
     _notify();
     return true;
+  }
+
+  Future<Message?> locateAt(
+    Timeline t,
+    int seq, {
+    required bool Function() current,
+  }) async {
+    if (!current() ||
+        seq < t.room.localFrom ||
+        seq > (t.latest > t.synced ? t.latest : t.synced)) {
+      return null;
+    }
+    var target = t.displayedAt(seq);
+    if (target == null) {
+      final page = await _action(
+        () => repo.around(t, seq, local: localOnly || t.room.readOnly),
+        cached: true,
+      );
+      if (!current() || !repo.owns(t) || seq < t.room.localFrom) return null;
+      target = page.where((message) => message.seq == seq).firstOrNull;
+      if (target == null) return null;
+      t.showHistory(page, focus: seq);
+    }
+    target = t.latestVersion(target);
+    if (target.recalled || !current() || !repo.owns(t)) return null;
+    t.error = null;
+    _notify();
+    return target;
   }
 
   Future<void> load(
@@ -958,7 +997,10 @@ class ChatController extends ChangeNotifier {
       case 'read.updated':
         final t = repo.rooms[data['conversationId']];
         if (t != null && !t.room.readOnly && t.room.applyReceipt(data)) {
-          if (t != active) t.mentions.discardRead(t.room.read);
+          if (t != active) {
+            t.mentions.discardRead(t.room.read);
+            t.replies.discardRead(t.room.read);
+          }
           if (t.room.unread == 0) alerts.dismiss(t.room);
           alerts.syncBadge();
           repo.cache?.workspace.saveRoom(t.room);
@@ -1078,12 +1120,12 @@ class ChatController extends ChangeNotifier {
   Future<void> send(Timeline t, String text) async {
     if (!canSend(t) || text.trim().isEmpty) return;
     t.draft = '';
-    await _enqueue(t, text);
+    await _enqueue(t, text, replyTo: t.takeReply());
   }
 
   Future<void> sendSticker(Timeline t, Sticker sticker) async {
     if (!canSend(t)) return;
-    await _enqueue(t, '', stickerId: sticker.id);
+    await _enqueue(t, '', stickerId: sticker.id, replyTo: t.takeReply());
   }
 
   String? forwardError(Timeline source, ForwardSource message) {
@@ -1150,6 +1192,7 @@ class ChatController extends ChangeNotifier {
     String text, {
     PendingForward? forward,
     String? stickerId,
+    ReplyPreview? replyTo,
   }) async {
     final item = Outgoing(
       t.room.id,
@@ -1159,6 +1202,7 @@ class ChatController extends ChangeNotifier {
       DateTime.now(),
       forward: forward,
       stickerId: stickerId,
+      replyTo: replyTo,
     );
     repo.outbox.items[item.clientId] = item;
     t.pending.add(item);
@@ -1168,8 +1212,13 @@ class ChatController extends ChangeNotifier {
 
   Future<void> sendFile(Timeline t, PendingFile file) => sendFiles(t, [file]);
 
-  Future<void> sendFiles(Timeline t, List<PendingFile> files) async {
-    if (!canSend(t)) return;
+  Future<void> sendFiles(
+    Timeline t,
+    List<PendingFile> files, {
+    bool fromComposer = true,
+  }) async {
+    if (!canSend(t) || files.isEmpty) return;
+    final replyTo = fromComposer ? t.takeReply() : null;
     final batch = [
       for (final file in files)
         Outgoing(
@@ -1179,6 +1228,7 @@ class ChatController extends ChangeNotifier {
           '',
           DateTime.now(),
           file: file,
+          replyTo: replyTo,
           state: Delivery.uploading,
         ),
     ];
@@ -1390,6 +1440,13 @@ class ChatController extends ChangeNotifier {
           _ when e.status == 403 => '没有权限转发此附件',
           _ => e.message,
         };
+      }
+      if (item.replyTo != null && e is ChatError) {
+        if (e.code == 'REPLY_TARGET_RECALLED') {
+          item.error = '原消息已撤回，无法回复';
+        } else if (e.code == 'NOT_FOUND') {
+          item.error = '原消息或附件不存在，或你已无权访问';
+        }
       }
     } finally {
       uploads.finish(item);

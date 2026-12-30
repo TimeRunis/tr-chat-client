@@ -3,7 +3,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart'
-    show PointerDeviceKind, PointerScrollEvent, kSecondaryMouseButton;
+    show
+        PointerDeviceKind,
+        PointerScrollEvent,
+        kSecondaryButton,
+        kSecondaryMouseButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, MethodCall, MethodChannel, SystemChannels;
@@ -15,15 +19,13 @@ import 'package:tr_chat/domain/timeline.dart';
 import 'package:tr_chat/domain/alerts.dart';
 import 'package:tr_chat/domain/downloads.dart';
 import 'package:tr_chat/ui/message_banner.dart';
-import 'package:tr_chat/ui/menu_row.dart';
-import 'package:tr_chat/ui/tab_refraction.dart';
 import 'package:tr_chat/ui/zoom_image.dart';
 import 'package:tr_chat/application/incoming_files.dart';
 import 'package:tr_chat/features/chat/incoming_files.dart';
 import 'package:tr_chat/features/chat/recipient_picker.dart';
-import 'package:tr_chat/ui/color_picker.dart';
 import 'package:tr_chat/ui/bubble_menu.dart';
 import 'package:tr_chat/ui/bubble_press.dart';
+import 'package:tr_chat/ui/reply.dart';
 import 'package:tr_chat/ui/composer.dart';
 import 'package:tr_chat/ui/selection_bar.dart';
 import 'package:tr_chat/application/desktop_tray.dart';
@@ -32,13 +34,13 @@ import 'package:tr_chat/features/chat/attachment_view.dart';
 import 'package:tr_chat/application/windows_file_drop.dart';
 import 'package:tr_chat/ui/file_drop_overlay.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 import 'package:tr_chat/application/chat_controller.dart';
 import 'package:tr_chat/data/chat_repository.dart';
 import 'package:tr_chat/data/chat_api.dart';
 import 'package:tr_chat/domain/models.dart';
 import 'package:tr_chat/data/device_store.dart';
 import 'package:tr_chat/data/live_connection.dart' as live;
-import 'package:tr_chat/ui/controls.dart';
 import 'package:tr_chat/ui/chat_colors.dart';
 import 'package:tr_chat/application/appearance.dart';
 import 'package:tr_chat/ui/window_frame.dart';
@@ -47,13 +49,13 @@ import 'package:tr_chat/features/chat/chat_view.dart';
 import 'package:tr_chat/features/chat/image_gallery.dart';
 import 'package:tr_chat/features/groups/group_files.dart';
 import 'package:tr_chat/ui/file_card.dart';
+import 'package:tr_chat/ui/file_list_row.dart';
 import 'package:tr_chat/features/chat/mentions.dart';
 import 'package:tr_chat/features/chat/chat_avatar.dart';
 import 'package:tr_chat/features/chat/people.dart';
 import 'package:tr_chat/ui/media_bubble.dart';
 import 'package:tr_chat/features/conversations/workspace.dart';
 import 'package:tr_chat/main.dart';
-import 'package:tr_chat/ui/theme.dart';
 
 import 'support/fixtures.dart';
 
@@ -106,7 +108,7 @@ Future<void> waitForConfirmation(WidgetTester tester, int count) async {
 }
 
 Finder originalUploadSwitch() => find.descendant(
-  of: find.widgetWithText(MenuRow, '原图上传'),
+  of: find.widgetWithText(TrMenuRow, '原图上传'),
   matching: find.byType(Switch),
 );
 
@@ -131,7 +133,7 @@ Future<ChatController> workspace(
   addTearDown(chat.dispose);
   await tester.pumpWidget(
     MaterialApp(
-      theme: const Palette(false).theme,
+      theme: trTheme(),
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('zh', 'CN')],
       builder: (context, child) => AccountTheme(
@@ -168,22 +170,24 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('下载'));
     await tester.pumpAndSettle();
-    expect(find.text('暂无下载任务'), findsOneWidget);
+    expect(find.text('没有正在下载的图片'), findsOneWidget);
     await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('收起账号菜单'));
     await tester.pumpAndSettle();
 
     final movie = DownloadItem(
       const Attachment('movie', '旅行.mp4', 8192, 'video/mp4'),
       Conversation.fromJson(summary(title: '旅行群')),
     );
-    final photo = DownloadItem(
-      const Attachment('photo', '照片.jpg', 1234, 'image/jpeg'),
+    final document = DownloadItem(
+      const Attachment('doc', '文件.pdf', 1234, 'application/pdf'),
       Conversation.fromJson(summary(title: '小张')),
     );
     cache.downloads
       ..start(movie)
       ..progress(movie, .25)
-      ..enqueue(photo);
+      ..enqueue(document);
     await tester.pump(const Duration(milliseconds: 250));
     final start = tester.getCenter(find.byTooltip('查看下载进度'));
     await tester.tap(find.byTooltip('查看下载进度'));
@@ -191,12 +195,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     final transition = tester.widget<ConversationReveal>(
       find.ancestor(
-        of: find.text('旅行.mp4'),
+        of: find.text('文件下载'),
         matching: find.byType(ConversationReveal),
       ),
     );
     expect(transition.origin!.center, start);
     expect(transition.progress, inExclusiveRange(0, 1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('文件下载'));
     await tester.pumpAndSettle();
     expect(find.text('正在下载 · 1'), findsOneWidget);
     expect(find.text('旅行.mp4'), findsOneWidget);
@@ -204,7 +210,7 @@ void main() {
     expect(find.text('2.0 KiB / 8.0 KiB'), findsOneWidget);
     expect(find.text('25%'), findsOneWidget);
     expect(find.text('等待中 · 1'), findsOneWidget);
-    expect(find.text('照片.jpg'), findsOneWidget);
+    expect(find.text('文件.pdf'), findsOneWidget);
     await tester.tap(find.byTooltip('暂停下载').first);
     await tester.pumpAndSettle();
     expect(find.text('已暂停 · 1'), findsOneWidget);
@@ -216,6 +222,18 @@ void main() {
     await tester.tap(find.text('全部暂停'));
     await tester.pumpAndSettle();
     expect(find.text('已暂停 · 2'), findsOneWidget);
+    final tabs = find.byType(TrTabs);
+    final gap = tester.element(tabs).trAdaptive.space(12);
+    final rows = find.byType(FileListRow);
+    expect(
+      tester.getTopLeft(find.text('已暂停 · 2')).dy -
+          tester.getBottomLeft(tabs).dy,
+      closeTo(gap, .01),
+    );
+    expect(
+      tester.getTopLeft(rows.last).dy - tester.getBottomLeft(rows.first).dy,
+      closeTo(gap, .01),
+    );
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
@@ -224,13 +242,15 @@ void main() {
       chat.alerts.open(payload);
       await tester.pumpAndSettle();
     }
+    await tester.tap(find.text('文件下载'));
+    await tester.pumpAndSettle();
     expect(find.text('旅行.mp4'), findsOneWidget);
     await tester.tap(find.byTooltip('取消下载').first);
     await tester.pumpAndSettle();
     expect(find.text('已暂停 · 1'), findsOneWidget);
     await tester.tap(find.byTooltip('取消下载'));
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('暂无下载任务'), findsOneWidget);
+    expect(find.text('没有下载文件'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byTooltip('账号与外观'), findsOneWidget);
@@ -282,10 +302,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('应用背景'));
       await tester.pumpAndSettle();
-      expect(find.byType(ColorPicker), findsOneWidget);
+      expect(find.byType(TrColorPicker), findsOneWidget);
       final hex = find.byType(TextField).last;
       final before = tester.widget<TextField>(hex).controller!.text;
-      await tester.drag(find.byType(ColorPicker), const Offset(60, -32));
+      await tester.drag(find.byType(TrColorPicker), const Offset(60, -32));
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(hex).controller!.text, isNot(before));
       await tester.enterText(hex, '18212C');
@@ -300,7 +320,7 @@ void main() {
         const Color(0xff18212c),
       );
       expect(current().chatColor(ChatColor.background), current().ui.canvas);
-      expect(current().ui.panel, isNot(const Palette(true).panel));
+      expect(current().ui.panel, isNot(const TrPalette(true).panel));
       final saved = Appearance(chat.repo.outbox);
       await saved.restore();
       expect(saved.custom, isTrue);
@@ -375,6 +395,13 @@ void main() {
         await tester.tap(find.text('转发'));
         await tester.pumpAndSettle();
         expect(find.text('转发到其他应用'), findsOneWidget);
+        final recipients = find.byType(RecipientTile);
+        final gap = tester.element(recipients.first).trAdaptive.space(12);
+        expect(
+          tester.getTopLeft(recipients.at(1)).dy -
+              tester.getBottomLeft(recipients.first).dy,
+          closeTo(gap, .01),
+        );
         await tester.enterText(
           find.descendant(
             of: find.byType(RecipientPicker),
@@ -388,16 +415,20 @@ void main() {
         expect(find.text('确认转发'), findsOneWidget);
         expect(api.messages[id]!.last.text, isNot(message.text));
         await tester.tap(find.widgetWithText(FilledButton, '发送'));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pump(const Duration(milliseconds: 60));
         expect(api.messages[id]!.last.text, message.text);
         expect(api.messages[id]!.last.clientId, isNot(message.clientId));
         expect(target.draft, '未发送的草稿');
         expect(chat.active, same(source));
         expect(target.pending, isEmpty);
         expect(find.text('已转发给 ${target.room.title}'), findsOneWidget);
-        await tester.pump(const Duration(seconds: 5));
+        // Step the clock past the toast timer and its fade-out.
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 2));
         await tester.pumpAndSettle();
-        expect(find.byType(SnackBar), findsNothing);
+        expect(find.text('已转发给 ${target.room.title}'), findsNothing);
       }
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
@@ -474,13 +505,18 @@ void main() {
           findsWidgets,
         );
         await tester.tap(find.widgetWithText(FilledButton, '发送'));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pump(const Duration(milliseconds: 60));
         final sent = api.messages[id]!.last;
         expect(sent.file!.id, isNot(file.id));
         expect(sent.file!.name, file.name);
         expect(target.pending, isEmpty);
         expect(find.text('已转发给 ${target.room.title}'), findsOneWidget);
-        await tester.pump(const Duration(seconds: 5));
+        // Step the clock so the toast timer and its exit animation both run;
+        // a single big pump leaves the exiting bar in the tree.
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 2));
         await tester.pumpAndSettle();
       }
     },
@@ -568,6 +604,7 @@ void main() {
       await tester.longPress(find.text(text));
       await tester.pumpAndSettle();
       expect(find.text('复制'), findsOneWidget);
+      expect(find.text('回复'), findsNothing);
       expect(find.text('撤回'), findsNothing);
       await tester.tapAt(const Offset(330, 240));
       await tester.pumpAndSettle();
@@ -687,7 +724,7 @@ void main() {
       final pane = find.byType(ChatView);
       double left() => tester.getTopLeft(pane).dx;
       final width = left();
-      expect(width, 305);
+      expect(width, 381);
       await tester.tap(find.byTooltip('收起侧栏'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
@@ -757,13 +794,13 @@ void main() {
         await tester.pump(const Duration(milliseconds: 600));
         expect((tester.getCenter(shell) - source).distance, lessThan(42));
         await tester.pumpAndSettle();
-        expect(find.byType(PanelDialog), findsNothing);
+        expect(find.byType(TrPanelDialog), findsNothing);
         await tester.tap(button);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 130));
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
-        expect(find.byType(PanelDialog), findsNothing);
+        expect(find.byType(TrPanelDialog), findsNothing);
         expect(shell, findsNothing);
       },
     );
@@ -794,6 +831,8 @@ void main() {
       restored.dispose();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('收起账号菜单'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('群聊'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -811,7 +850,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(
-        ModalRoute.of(tester.element(find.byType(PanelDialog)))!
+        ModalRoute.of(tester.element(find.byType(TrPanelDialog)))!
             .animation!
             .isCompleted,
         isTrue,
@@ -830,7 +869,7 @@ void main() {
       await tester.pumpAndSettle();
       final member = find
           .descendant(
-            of: find.byType(PanelDialog),
+            of: find.byType(TrPanelDialog),
             matching: find.byType(PersonAvatar),
           )
           .first;
@@ -848,7 +887,7 @@ void main() {
       expect(find.text('用户详情'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(find.byType(PanelDialog), findsOneWidget);
+      expect(find.byType(TrPanelDialog), findsOneWidget);
       expect(tester.getCenter(member), source);
     },
   );
@@ -864,7 +903,7 @@ void main() {
     bool sampling() => tester
         .widget<SnapshotWidget>(
           find.descendant(
-            of: find.byType(TabRefraction),
+            of: find.byType(TrFloatingFilters),
             matching: find.byType(SnapshotWidget),
           ),
         )
@@ -999,6 +1038,110 @@ void main() {
       expect(find.textContaining('[有人@我]'), findsNothing);
     },
   );
+
+  testWidgets('unread reminder stays at the live edge until tapped', (
+    tester,
+  ) async {
+    final chat = await workspace(tester, const Size(390, 790));
+    final api = chat.repo.api as PreviewApi;
+    chat.repo.rooms['2']!.dismissUnreadJump();
+    final messages = api.messages['2']!..clear();
+    for (var seq = 1; seq <= 45; seq++) {
+      messages.add(
+        Message(
+          'direct-$seq',
+          '2',
+          '2',
+          'client-direct-$seq',
+          '私聊消息 $seq',
+          DateTime.now().subtract(Duration(minutes: 45 - seq)),
+          seq,
+        ),
+      );
+    }
+    api.rows[1].addAll(
+      summary(
+        id: '2',
+        membership: 'm2',
+        title: '林夏',
+        group: false,
+        latest: 45,
+        unread: 35,
+        last: messages.last,
+      ),
+    );
+    await chat.sync(full: true);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('林夏').first);
+    await tester.pumpAndSettle();
+    expect(find.text('私聊消息 45'), findsOneWidget);
+    expect(find.text('私聊消息 11'), findsNothing);
+    expect(find.text('35 条未读'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(chat.active!.room.read, 45);
+    expect(find.text('35 条未读'), findsOneWidget);
+    await tester.tap(find.text('35 条未读'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('direct-11')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.text('35 条未读'), findsNothing);
+  });
+
+  testWidgets('private conversations do not offer @ input or avatar actions', (
+    tester,
+  ) async {
+    final chat = await workspace(tester, const Size(390, 790));
+    await tester.tap(find.text('林夏').first);
+    await tester.pumpAndSettle();
+    final input = find.byType(TextField).first;
+    await tester.enterText(input, '@');
+    await tester.pumpAndSettle();
+    expect(find.text('选择要 @ 的人'), findsNothing);
+
+    await tester.enterText(input, '文字保留');
+    final avatar = find.byType(PersonAvatar).first;
+    await tester.longPress(avatar);
+    await tester.pumpAndSettle();
+    expect(chat.active!.draft, '文字保留');
+    expect(find.text('@林夏'), findsNothing);
+    expect(tester.widget<PersonAvatar>(avatar).onMention, isNull);
+  });
+
+  testWidgets('desktop reply swipe fills the message row outside the bubble', (
+    tester,
+  ) async {
+    await workspace(tester, const Size(390, 790));
+    await tester.tap(find.text('设计小组'));
+    await tester.pumpAndSettle();
+    const text = '下午三点一起过一遍手机端的效果吧。';
+    final message = find.text(text);
+    await tester.ensureVisible(message);
+    await tester.pumpAndSettle();
+    final swipe = find.ancestor(of: message, matching: find.byType(SwipeReply));
+    final bounds = tester.getRect(swipe);
+    expect(bounds.width, greaterThan(300));
+    expect(tester.widget<SwipeReply>(swipe).onReply, isNotNull);
+
+    final drag = await tester.startGesture(
+      Offset(bounds.right - 8, bounds.center.dy),
+      kind: PointerDeviceKind.mouse,
+    );
+    await drag.moveBy(const Offset(-80, 0));
+    await tester.pump();
+    final translation = tester.widget<Transform>(
+      find.descendant(
+        of: swipe,
+        matching: find.byKey(const ValueKey('swipe-reply-translation')),
+      ),
+    );
+    expect(translation.transform.getTranslation().x, lessThan(-1));
+    await drag.up();
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('floating direct filter and drawer settings persist by account', (
     tester,
@@ -1188,7 +1331,7 @@ void main() {
       ];
       await tester.pumpWidget(
         MaterialApp(
-          theme: const Palette(false).theme,
+          theme: trTheme(),
           home: Scaffold(
             body: Column(
               children: [
@@ -1237,7 +1380,7 @@ void main() {
       addTearDown(chat.dispose);
       await tester.pumpWidget(
         MaterialApp(
-          theme: const Palette(false).theme,
+          theme: trTheme(),
           home: ImageGallery(
             chat,
             t,
@@ -1605,7 +1748,7 @@ void main() {
       await tester.tap(find.text('定位到消息'));
       await tester.pumpAndSettle();
       expect(find.byType(GroupFiles), findsNothing);
-      expect(find.byType(PanelDialog), findsNothing);
+      expect(find.byType(TrPanelDialog), findsNothing);
       expect(find.byKey(const ValueKey('msg-9')).hitTestable(), findsOneWidget);
       expect(find.text('有人@我'), findsOneWidget);
       final target = find.byKey(const ValueKey('msg-9'));
@@ -1733,6 +1876,15 @@ void main() {
         expect(find.byType(GroupFiles), findsNothing);
         expect(find.byKey(ValueKey('mention-$id')), findsOneWidget);
         expect(find.byKey(ValueKey(id)).hitTestable(), findsOneWidget);
+        final highlight = find.byKey(ValueKey('mention-$id'));
+        final photo = find.descendant(
+          of: highlight,
+          matching: find.byType(Thumbnail),
+        );
+        expect(
+          tester.getRect(highlight).bottom - tester.getRect(photo).bottom,
+          greaterThanOrEqualTo(4),
+        );
         await tester.pumpAndSettle();
       }
 
@@ -1822,7 +1974,7 @@ void main() {
       var page = 0;
       await tester.pumpWidget(
         MaterialApp(
-          theme: const Palette(false).theme,
+          theme: trTheme(),
           home: ImageGallery(
             chat,
             t,
@@ -1951,6 +2103,157 @@ void main() {
     chat.stop();
   });
   testWidgets(
+    'a recalled reply target leaves the draft in place until the user cancels',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      final t = chat.active!;
+      final original = t.messages.last;
+      await tester.drag(find.text(original.text), const Offset(-92, 0));
+      await tester.pumpAndSettle();
+      expect(t.replying?.id, original.id);
+      await tester.enterText(find.byType(TextField), '草稿内容');
+      chat.live.onEvent('message.recalled', {
+        'membershipId': t.room.membership,
+        'message': {
+          ...original.toJson(),
+          'type': 'recalled',
+          'changeSeq': '5',
+          'recalledBy': original.sender,
+          'recalledAt': DateTime.now().toUtc().toIso8601String(),
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('[消息已撤回]'), findsOneWidget);
+      await tester.tap(find.byTooltip('发送'));
+      await tester.pump();
+      expect(t.draft, '草稿内容');
+      expect((chat.repo.api as PreviewApi).posted, isEmpty);
+      await tester.tap(find.byTooltip('取消回复'));
+      await tester.pumpAndSettle();
+      expect(t.replying, isNull);
+      expect(t.draft, '草稿内容');
+      chat.stop();
+    },
+  );
+
+  testWidgets(
+    'swiping squeezes the entire message row and long press replies without losing draft',
+    (tester) async {
+      final chat = await workspace(tester, const Size(390, 820));
+      await tester.tap(find.text('设计小组'));
+      await tester.pumpAndSettle();
+      final t = chat.active!;
+      final original = t.messages.last;
+      final bubble = find.text(original.text);
+      final row = find.byKey(ValueKey(original.id));
+      final avatar = find.descendant(
+        of: row,
+        matching: find.byType(PersonAvatar),
+      );
+      final sender = find.descendant(of: row, matching: find.text(lin.name));
+      final positions = {
+        for (final part in [avatar, sender, bubble])
+          part: tester.getCenter(part),
+      };
+      final bounds = tester.getRect(row);
+      final start = bounds.centerRight - const Offset(94, 0);
+      expect(tester.getRect(bubble).contains(start), isFalse);
+      final drag = await tester.startGesture(start);
+      final width = tester.getRect(bubble).width;
+      await drag.moveBy(const Offset(74, 0));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(LucideIcons.reply), findsOneWidget);
+      for (final part in positions.keys) {
+        expect(
+          tester.getCenter(part).dx,
+          greaterThan(positions[part]!.dx + 10),
+        );
+      }
+      expect(tester.getRect(row), bounds);
+      final transform = tester.renderObject(bubble).getTransformTo(null);
+      expect(transform.entry(0, 0), lessThan(1));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(t.replying?.id, original.id);
+      expect(find.byTooltip('取消回复'), findsOneWidget);
+      expect(
+        tester.widget<Composer>(find.byType(Composer)).focus.hasFocus,
+        isTrue,
+      );
+      await tester.enterText(find.byType(TextField), '确认收到');
+      await tester.tap(find.byTooltip('取消回复'));
+      await tester.pumpAndSettle();
+      expect(t.replying, isNull);
+      expect(tester.getRect(bubble).width, width);
+      expect(tester.getCenter(avatar).dx, positions[avatar]!.dx);
+      expect(t.draft, '确认收到');
+      await tester.drag(bubble, const Offset(28, 0));
+      await tester.pumpAndSettle();
+      expect(t.replying, isNull);
+      await tester.longPress(bubble);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('回复'));
+      await tester.pumpAndSettle();
+      expect(t.replying?.id, original.id);
+      await tester.tap(find.byTooltip('发送'));
+      await tester.pumpAndSettle();
+      expect(t.messages.last.text, '确认收到');
+      expect(t.messages.last.replyTo?.id, original.id);
+      expect(t.replying, isNull);
+      expect(find.byType(ReplyStrip), findsOneWidget);
+      await tester.tap(find.byType(ReplyStrip));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(ValueKey('mention-${original.id}')), findsOneWidget);
+      await tester.pumpAndSettle();
+      chat.stop();
+    },
+    variant: TargetPlatformVariant.mobile(),
+  );
+
+  testWidgets(
+    'Windows drags a text row from empty space and keeps mouse selection over text',
+    (tester) async {
+      final chat = await workspace(tester, const Size(1290, 900));
+      chat.select('1');
+      await tester.pumpAndSettle();
+      final t = chat.active!;
+      final m = t.messages.last;
+      final row = find.byKey(ValueKey(m.id));
+      final text = find.descendant(of: row, matching: find.text(m.text));
+      final box = tester.getRect(text);
+      final select = await tester.startGesture(
+        box.centerLeft + const Offset(1, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await select.moveBy(const Offset(14, 0));
+      await select.moveTo(box.centerRight - const Offset(1, 0));
+      await select.up();
+      await tester.pumpAndSettle();
+      expect(t.replying, isNull);
+      final editable = tester.widget<EditableText>(
+        find.descendant(of: row, matching: find.byType(EditableText)),
+      );
+      expect(editable.controller.selection.isCollapsed, isFalse);
+      final start = tester.getRect(row).centerRight - const Offset(100, 0);
+      final drag = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(-84, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(text).left, lessThan(box.left - 10));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(t.replying?.id, m.id);
+      chat.stop();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
     'long press edits the original bubble, preserves draft and confirms recall',
     (tester) async {
       final chat = await workspace(tester, const Size(390, 820));
@@ -2028,6 +2331,21 @@ void main() {
       expect(find.text('复制图片'), findsOneWidget);
       expect(find.text('复制'), findsNothing);
       expect(find.byType(ImageGallery), findsNothing);
+      await tester.tap(find.text('多选'));
+      await tester.pumpAndSettle();
+      final row = find.byKey(const ValueKey('select-copy-row'));
+      final photo = find.byKey(const ValueKey('copy-photo'));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.moveTo(tester.getCenter(row));
+      await mouse.moveTo(tester.getCenter(photo));
+      await tester.pumpAndSettle();
+      final bounds = tester.getRect(row);
+      expect(
+        bounds.bottom - tester.getRect(photo).bottom,
+        greaterThanOrEqualTo(4),
+      );
+      expect(tester.getRect(photo).top - bounds.top, greaterThanOrEqualTo(4));
+      await mouse.removePointer();
       chat.stop();
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
@@ -2062,6 +2380,8 @@ void main() {
         return null;
       });
       cache.missingThumbs.add('cached');
+      await tester.pumpWidget(MaterialApp(home: Scaffold()));
+      final context = tester.element(find.byType(Scaffold));
       for (final id in ['cached', 'uncached']) {
         final message = Message(
           'm',
@@ -2073,11 +2393,14 @@ void main() {
           1,
           file: Attachment(id, 'photo.jpg', 8000000, 'image/jpeg'),
         );
-        await tester.runAsync(() => copyWindowsImage(chat, room, message));
+        await tester.runAsync(
+          () => copyWindowsImage(context, chat, room, message),
+        );
         expect(copied.last[0].take(4), [137, 80, 78, 71]);
         expect(copied.last.sublist(1, 3), [320, 213]);
         expect(copied.last[3].length, 320 * 213 * 4);
-        expect(chat.notice, id == 'cached' ? '已复制原图' : '已复制缩略图');
+        await tester.pump();
+        expect(find.text(id == 'cached' ? '已复制原图' : '已复制缩略图'), findsOneWidget);
       }
       expect(copied, hasLength(2));
       expect(cache.requested, isEmpty);
@@ -2115,16 +2438,67 @@ void main() {
   );
 
   testWidgets(
+    'drawer keeps its position when notification settings are saved or dismissed',
+    (tester) async {
+      final chat = await workspace(tester, const Size(360, 780));
+      await tester.tap(find.byTooltip('账号与外观'));
+      await tester.pumpAndSettle();
+      final entry = find.text('消息通知');
+      final position = tester.getCenter(entry);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      final mode = find.byType(TrSelect<AlertMode>);
+      expect(mode, findsOneWidget);
+      expect(find.byType(TrSwitch), findsNWidgets(4));
+      await tester.tap(mode);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('关闭提醒'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TrSwitch), findsNothing);
+      await tester.tap(mode);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用内横幅'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('群聊消息'));
+      await tester.tap(find.text('后台保持连接'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TrButton, '保存'));
+      await tester.pumpAndSettle();
+      expect(chat.alerts.settings.mode, AlertMode.inApp);
+      expect(chat.alerts.settings.groups, isFalse);
+      expect(chat.alerts.settings.direct, isTrue);
+      expect(chat.alerts.settings.background, isFalse);
+      expect(tester.getCenter(entry), position);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TrSelect<AlertMode>>(mode).value, AlertMode.inApp);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(entry), position);
+      await tester.tap(find.text('关于'));
+      await tester.pumpAndSettle();
+      expect(find.text('检查更新'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(entry), position);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('收起账号菜单'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'theme choices live in appearance settings and follow system changes',
     (tester) async {
       final chat = await workspace(tester, const Size(360, 780));
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.tap(find.byTooltip('账号与外观'));
+      await tester.pumpAndSettle();
       for (final mode in [ThemeMode.dark, ThemeMode.system]) {
-        await tester.tap(find.byTooltip('账号与外观'));
-        await tester.pumpAndSettle();
+        expect(find.byTooltip('收起账号菜单'), findsOneWidget);
         expect(find.text('跟随系统'), findsNothing);
         expect(find.text('自定义预设'), findsNothing);
-        expect(find.text('通用设置'), findsNothing);
+        expect(find.text('通用设置'), findsOneWidget);
         await tester.tap(find.text('外观设置'));
         await tester.pumpAndSettle();
         await tester.tap(find.text(mode == ThemeMode.dark ? '深色' : '跟随系统'));
@@ -2170,6 +2544,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('收起账号菜单'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('设计小组'));
     await tester.pumpAndSettle();
     final bubbles = tester.widgetList<TextBubble>(find.byType(TextBubble));
@@ -2210,7 +2586,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             navigatorKey: navigator,
-            theme: const Palette(false).theme,
+            theme: trTheme(),
             builder: (_, child) => DesktopWindow(child!, navigator: navigator),
             home: const Scaffold(body: Text('TR Chat')),
           ),
@@ -2240,7 +2616,12 @@ void main() {
       }
       await requestClose();
       await tester.tap(find.text('记住我的选择'));
-      await tester.tap(find.byTooltip('关闭'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(WindowCloseDialog),
+          matching: find.byTooltip('关闭'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(close, 'ask');
       for (final (label, action) in [('收起到托盘', 'tray'), ('直接退出', 'quit')]) {
@@ -2276,15 +2657,16 @@ void main() {
         return null;
       });
       final chat = await workspace(tester, const Size(1000, 800));
+      await tester.tap(find.byTooltip('账号与外观'));
+      await tester.pumpAndSettle();
       Future<void> open() async {
-        await tester.tap(find.byTooltip('账号与外观'));
-        await tester.pumpAndSettle();
+        expect(find.byTooltip('收起账号菜单'), findsOneWidget);
         await tester.tap(find.text('通用设置'));
         await tester.pumpAndSettle();
       }
 
       List<int> selected() => tester
-          .widgetList<Tabs>(find.byType(Tabs))
+          .widgetList<TrTabs>(find.byType(TrTabs))
           .map((tabs) => tabs.selected)
           .toList();
       await open();
@@ -2317,17 +2699,20 @@ void main() {
     final actions = <String>[];
     await tester.pumpWidget(
       MaterialApp(
-        builder: (_, child) => WindowFrame(
-          maximized: false,
-          onToggle: () => actions.add('toggle'),
-          onMinimize: () => actions.add('minimize'),
-          onClose: () => actions.add('close'),
-          child: child!,
+        builder: (_, child) => Overlay.wrap(
+          child: TrWindowFrame(
+            title: 'TR Chat',
+            isMaximized: false,
+            onToggleMaximize: () => actions.add('toggle'),
+            onMinimize: () => actions.add('minimize'),
+            onClose: () => actions.add('close'),
+            child: child!,
+          ),
         ),
         home: const Scaffold(body: Text('content')),
       ),
     );
-    for (final label in ['最小化', '最大化', '关闭窗口']) {
+    for (final label in ['最小化', '最大化', '关闭']) {
       await tester.tap(find.byTooltip(label));
       await tester.pump();
     }
@@ -2340,15 +2725,18 @@ void main() {
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer();
     addTearDown(mouse.removePointer);
-    for (final label in ['最小化', '最大化', '还原', '关闭窗口']) {
+    for (final label in ['最小化', '最大化', '还原', '关闭']) {
       await tester.pumpWidget(
         MaterialApp(
-          builder: (_, child) => WindowFrame(
-            maximized: label == '还原',
-            onToggle: () {},
-            onMinimize: () {},
-            onClose: () {},
-            child: child!,
+          builder: (_, child) => Overlay.wrap(
+            child: TrWindowFrame(
+              title: 'TR Chat',
+              isMaximized: label == '还原',
+              onToggleMaximize: () {},
+              onMinimize: () {},
+              onClose: () {},
+              child: child!,
+            ),
           ),
           home: const Scaffold(body: Text('content')),
         ),
@@ -2520,13 +2908,13 @@ void main() {
       );
       final dots = find.descendant(
         of: avatars,
-        matching: find.byType(PresenceDot),
+        matching: find.byType(TrPresenceDot),
       );
       void check(bool online) {
         expect(dots, findsWidgets);
         expect(
           tester
-              .widgetList<PresenceDot>(dots)
+              .widgetList<TrPresenceDot>(dots)
               .every((dot) => dot.online == online),
           isTrue,
         );
@@ -2676,13 +3064,22 @@ void main() {
       api.files.avatars[url] = bytes!;
       final context = tester.element(find.byType(Workspace));
       UserDetails.show(context, chat, const Person('2', '林夏', 'member', url));
-      await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('查看用户头像'));
-      await tester.pumpAndSettle();
+      // The dialog avatar keeps TrImage's spinner until the codec frame
+      // arrives on real async, so the tree never goes idle; advance the route
+      // transitions with fixed pumps instead of pumpAndSettle.
+      final avatarTap = find.bySemanticsLabel('查看用户头像');
+      for (var i = 0; i < 8 && avatarTap.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.tap(avatarTap);
+      final zoom = find.byType(ZoomImage);
+      for (var i = 0; i < 14 && zoom.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
       expect(find.text('用户头像'), findsOneWidget);
-      expect(find.byType(ZoomImage), findsOneWidget);
+      expect(zoom, findsOneWidget);
       await tester.tap(find.byTooltip('关闭').last);
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('用户详情'), findsOneWidget);
     },
   );
@@ -2774,7 +3171,8 @@ void main() {
       await tester.tap(find.text('删除头像'));
       await tester.pumpAndSettle();
       expect(chat.me.avatarUrl, isNull);
-      expect(find.text('账号信息'), findsNothing);
+      expect(find.text('更换头像'), findsNothing);
+      expect(find.byTooltip('收起账号菜单'), findsOneWidget);
     },
   );
   testWidgets(
@@ -2791,7 +3189,7 @@ void main() {
       await chat.sync();
       await tester.pumpWidget(
         MaterialApp(
-          theme: const Palette(false).theme,
+          theme: trTheme(),
           home: Workspace(chat, logout: () {}),
         ),
       );
@@ -2839,7 +3237,7 @@ void main() {
       expect(find.byTooltip('发送附件'), findsNothing);
       expect(find.byTooltip('选择文件'), findsOneWidget);
       expect(find.text('输入消息或拖入文件…'), findsOneWidget);
-      expect(bounds!.take(4), [305, 0, 1030, 800]);
+      expect(bounds!.take(4), [381, 0, 1030, 800]);
       final id = bounds!.last;
       await tester.enterText(find.byType(TextField).last, '草稿');
       await hover(id, false);
@@ -3441,6 +3839,25 @@ void main() {
       chat.stop();
     },
   );
+
+  testWidgets('avatar right click opens a mention menu', (tester) async {
+    final chat = await workspace(tester, const Size(375, 760));
+    await tester.tap(find.text('设计小组'));
+    await tester.pumpAndSettle();
+    final avatar = find.byType(PersonAvatar).first;
+    await tester.tap(
+      avatar,
+      buttons: kSecondaryButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('@林夏'), findsOneWidget);
+    await tester.tap(find.text('@林夏'));
+    await tester.pumpAndSettle();
+    expect(chat.active!.draft, '@林夏 ');
+    chat.stop();
+  });
+
   testWidgets('mention search inserts at caret and dismiss keeps typed text', (
     tester,
   ) async {
@@ -3458,8 +3875,8 @@ void main() {
     expect(find.text('选择要 @ 的人'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, '搜索昵称'), '周');
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(ListTile, '林夏'), findsNothing);
-    await tester.tap(find.widgetWithText(ListTile, '周航'));
+    expect(find.widgetWithText(TrRow, '林夏'), findsNothing);
+    await tester.tap(find.widgetWithText(TrRow, '周航'));
     await tester.pumpAndSettle();
     expect(chat.active!.draft, 'A@周航 你好');
     expect(
@@ -3741,6 +4158,10 @@ void main() {
     'Windows selection slides in without replacing rows and allows drag selection',
     (tester) async {
       final chat = await workspace(tester, const Size(1120, 920));
+      expect(
+        tester.getSize(find.byType(SlidingSidebar)).width,
+        closeTo(381, .01),
+      );
       chat.select('1');
       await tester.pumpAndSettle();
       final items = chat.active!.messages;
@@ -3757,6 +4178,12 @@ void main() {
       await tester.tap(find.text('多选'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 40));
+      final selectedRow = find.byKey(ValueKey('select-${items.first.id}'));
+      final selectionSurface = tester.widget<Material>(
+        find.descendant(of: selectedRow, matching: find.byType(Material)).first,
+      );
+      expect(selectionSurface.color, Colors.transparent);
+      expect(selectionSurface.clipBehavior, Clip.none);
       final middle = tester.getCenter(find.byType(Checkbox).first).dx;
       await tester.pumpAndSettle();
       expect(
@@ -3868,8 +4295,8 @@ void main() {
               matching: find.byType(Material),
             ),
           );
-          expect(materials.first.color!.a, greaterThan(0));
-          expect(materials.first.clipBehavior, Clip.antiAlias);
+          expect(materials.first.color, Colors.transparent);
+          expect(materials.first.clipBehavior, Clip.none);
         }
       }
 
@@ -3956,6 +4383,10 @@ void main() {
     'tablet shows details, collapses sidebar and opens group settings',
     (tester) async {
       final chat = await workspace(tester, const Size(768, 1024));
+      expect(
+        tester.getSize(find.byType(SlidingSidebar)).width,
+        closeTo(336, .01),
+      );
       await tester.tap(find.text('设计小组'));
       await tester.pumpAndSettle();
       expect(find.text('搜索会话'), findsOneWidget);

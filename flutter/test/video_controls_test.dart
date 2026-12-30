@@ -1,7 +1,19 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_chat/application/chat_controller.dart';
+import 'package:tr_chat/data/chat_repository.dart';
+import 'package:tr_chat/data/device_store.dart';
+import 'package:tr_chat/domain/models.dart';
+import 'package:tr_chat/domain/timeline.dart';
+import 'package:tr_chat/features/chat/thumbnail.dart';
+import 'package:tr_chat/ui/media_bubble.dart';
 import 'package:tr_chat/ui/video_viewer.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+
+import 'support/fixtures.dart';
 
 class _Player extends VideoPlayerPlatform {
   double currentVolume = 1;
@@ -40,6 +52,39 @@ class _Player extends VideoPlayerPlatform {
 }
 
 void main() {
+  testWidgets('a video without a poster reserves the local frame on return', (
+    tester,
+  ) async {
+    final previous = VideoPlayerPlatform.instance;
+    VideoPlayerPlatform.instance = _Player();
+    addTearDown(() => VideoPlayerPlatform.instance = previous);
+    const video = Attachment('clip', 'clip.mp4', 500, 'video/mp4');
+    final api = PreviewApi();
+    api.files.paths[video.id] = File(
+      'tool/media/flutter_assets/preview/flower.mp4',
+    ).absolute;
+    final repo = ChatRepository(api, me, Outbox(MemoryStore(), 'poster'));
+    final t = Timeline(Conversation.fromJson(summary()));
+    repo.rooms[t.room.id] = t;
+    final chat = ChatController(repo, () {});
+    addTearDown(chat.dispose);
+
+    final tile = MaterialApp(
+      theme: trTheme(),
+      home: Center(child: Thumbnail(chat, t, video, messageId: 'm')),
+    );
+    await tester.pumpWidget(tile);
+    await tester.pumpAndSettle();
+    final bubble = find.byType(MediaBubble);
+    final size = tester.getSize(bubble);
+    expect(size.aspectRatio, closeTo(16 / 9, .001));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(tile);
+    expect(tester.getSize(bubble), size);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(bubble), size);
+  });
+
   testWidgets(
     'video bars start hidden, reset on show, and disappear on tap or at 2000 ms',
     (tester) async {

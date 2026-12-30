@@ -1,19 +1,18 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
-import '../../ui/motion.dart';
-import '../../ui/theme.dart';
 import '../chat/chat_avatar.dart';
 
 Future<void> showJoinRequests(
   BuildContext context,
   ChatController chat, [
   Timeline? group,
-]) => showPanel<void>(context: context, builder: (_) => _Requests(chat, group));
+]) =>
+    showTrPanel<void>(context: context, builder: (_) => _Requests(chat, group));
 
 class _Requests extends StatefulWidget {
   const _Requests(this.chat, this.group);
@@ -125,17 +124,17 @@ class _RequestsState extends State<_Requests> {
               const SizedBox(width: 12),
             ],
             Expanded(
-              child: Text(
+              child: TrText(
                 group == null ? item.title : person.name,
                 style: context.ui.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            Text(item.label, style: context.ui.caption),
+            TrText(item.label, style: context.ui.caption),
           ],
         ),
-        Text(
+        TrText(
           group == null ? '群 ID  ${item.groupId}' : '用户 ID  ${person.id}',
           style: context.ui.caption,
         ),
@@ -160,14 +159,14 @@ class _RequestsState extends State<_Requests> {
   }
 
   @override
-  Widget build(BuildContext context) => PanelDialog(
+  Widget build(BuildContext context) => TrPanelDialog(
     group == null ? '我的入群申请' : '入群审批',
     !allowed
         ? const Text('当前无法查看申请')
         : Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (error != null) ErrorLine(error!, retry: load),
+              if (error != null) TrErrorLine(error!, retry: load),
               if (loading || busy) const LinearProgressIndicator(),
               if (items.isEmpty && !loading && error == null)
                 Text(group == null ? '暂无入群申请记录' : '暂无待审申请'),

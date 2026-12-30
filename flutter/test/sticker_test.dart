@@ -11,8 +11,8 @@ import 'support/fixtures.dart';
 
 import 'package:tr_chat/domain/models.dart';
 import 'package:tr_chat/features/chat/sticker_panel.dart';
-import 'package:tr_chat/ui/theme.dart';
 import 'package:tr_chat/ui/media_tile.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 final icon = File('android/app/src/main/res/mipmap-mdpi/ic_launcher.png');
 Json item(String id) => {
@@ -94,7 +94,7 @@ void main() {
       var sends = 0;
       await tester.pumpWidget(
         MaterialApp(
-          theme: const Palette(false).theme,
+          theme: trTheme(),
           home: Scaffold(
             body: SizedBox(
               width: 320,
@@ -104,7 +104,6 @@ void main() {
                 autoplay: true,
                 insert: (_) {},
                 backspace: () {},
-                inform: fail,
                 send: (sticker) {
                   expect(sticker.id, '7');
                   sends++;

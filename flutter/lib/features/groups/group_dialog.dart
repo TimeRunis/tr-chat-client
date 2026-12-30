@@ -1,14 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
-import '../../ui/menu_row.dart';
 import '../chat/people.dart';
 import '../chat/chat_avatar.dart';
 import 'history_policy.dart';
@@ -16,6 +13,8 @@ import 'friend_picker.dart';
 import 'join_group.dart';
 import 'join_requests.dart';
 import 'group_avatar.dart';
+
+import '../../ui/feedback.dart';
 
 class GroupDialog extends StatefulWidget {
   const GroupDialog(
@@ -67,9 +66,14 @@ class _GroupDialogState extends State<GroupDialog> {
     }
   }
 
+  // Matches TrMenuRow's adaptive content padding so member rows and the
+  // "群成员" header stay aligned with the menu rows above them.
+  EdgeInsets get menuInset =>
+      EdgeInsets.symmetric(horizontal: context.trAdaptive.space(16));
+
   Future<void> _leave() async {
     final action = t.room.owner ? '解散群聊' : '退出群聊';
-    if (await confirm(
+    if (await showTrConfirm(
           context,
           '$action？',
           t.room.owner ? '所有成员将无法访问这个群聊。' : '重新加入后的可见历史按当时的群设置确定。',
@@ -86,7 +90,7 @@ class _GroupDialogState extends State<GroupDialog> {
     final role = t.room.canChangeRole(p);
     final remove = t.room.canRemove(p);
     return Padding(
-      padding: MenuRow.inset,
+      padding: menuInset,
       child: Row(
         children: [
           if (me)
@@ -111,7 +115,7 @@ class _GroupDialogState extends State<GroupDialog> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          Text(p.roleName, style: context.ui.caption),
+          TrText(p.roleName, style: context.ui.caption),
           if (!chat.localOnly && !me && (role || remove))
             PopupMenuButton<String>(
               enabled: !busy,
@@ -129,7 +133,7 @@ class _GroupDialogState extends State<GroupDialog> {
               onSelected: (value) async {
                 if (value == 'role') {
                   await _run(() => chat.setAdmin(t, p));
-                } else if (await confirm(
+                } else if (await showTrConfirm(
                       context,
                       '移出群聊？',
                       '确认将 ${p.name} 移出群聊？',
@@ -152,9 +156,9 @@ class _GroupDialogState extends State<GroupDialog> {
     listenable: chat,
     builder: (context, _) {
       if (!chat.repo.owns(t)) {
-        return const PanelDialog('群聊已不可用', Text('你已不在这个群聊中。'));
+        return const TrPanelDialog('群聊已不可用', Text('你已不在这个群聊中。'));
       }
-      return PanelDialog(
+      return TrPanelDialog(
         '群聊信息',
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -164,13 +168,15 @@ class _GroupDialogState extends State<GroupDialog> {
             Row(
               children: [
                 Expanded(
-                  child: Text('群 ID  ${t.room.id}', style: context.ui.caption),
+                  child: TrText(
+                    '群 ID  ${t.room.id}',
+                    style: context.ui.caption,
+                  ),
                 ),
-                ToolButton(LucideIcons.copy, '复制群 ID', () async {
+                TrToolButton(LucideIcons.copy, '复制群 ID', () async {
                   await Clipboard.setData(ClipboardData(text: t.room.id));
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context)
-                        .showSnackBar(const SnackBar(content: Text('已复制群 ID')));
+                    showFeedback(context, '已复制群 ID');
                   }
                 }),
               ],
@@ -184,7 +190,7 @@ class _GroupDialogState extends State<GroupDialog> {
                 decoration: InputDecoration(
                   labelText: '群名称',
                   counterText: '',
-                  suffixIcon: ToolButton(
+                  suffixIcon: TrToolButton(
                     LucideIcons.check,
                     '保存群名称',
                     title.text.trim().isEmpty ||
@@ -204,7 +210,7 @@ class _GroupDialogState extends State<GroupDialog> {
                 }),
                 decoration: InputDecoration(
                   hintText: '输入用户 ID 邀请成员',
-                  suffixIcon: ToolButton(
+                  suffixIcon: TrToolButton(
                     LucideIcons.userPlus,
                     '邀请成员',
                     userId.text.trim().isEmpty
@@ -233,11 +239,11 @@ class _GroupDialogState extends State<GroupDialog> {
                       }),
               ),
             ],
-            if (error != null) ErrorLine(error!),
+            if (error != null) TrErrorLine(error!),
             if (info != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
-                child: Text(
+                child: TrText(
                   info!,
                   style: context.ui.caption.copyWith(color: context.ui.success),
                 ),
@@ -255,7 +261,7 @@ class _GroupDialogState extends State<GroupDialog> {
                     ? null
                     : (open) async {
                         if (open &&
-                            !await confirm(
+                            !await showTrConfirm(
                               context,
                               '允许直接加入？',
                               '知道群 ID 的用户可直接加入并查看群设置允许的历史消息。待审申请将被取消。',
@@ -268,8 +274,8 @@ class _GroupDialogState extends State<GroupDialog> {
                         }
                       },
               ),
-              PanelAnchor(
-                builder: (source) => MenuRow(
+              TrPanelAnchor(
+                builder: (source) => TrMenuRow(
                   '入群审批',
                   leading: Badge(
                     isLabelVisible: chat.groupsAwaitingReview.contains(
@@ -282,15 +288,15 @@ class _GroupDialogState extends State<GroupDialog> {
                 ),
               ),
             ],
-            MenuRow(
+            TrMenuRow(
               '群文件',
               leading: const Icon(LucideIcons.folderOpen, size: 20),
               trailing: const Icon(LucideIcons.chevronRight, size: 18),
               onTap: widget.openFiles,
             ),
             Padding(
-              padding: MenuRow.inset,
-              child: Text(
+              padding: menuInset,
+              child: TrText(
                 '群成员 · ${t.members.length}',
                 style: context.ui.caption,
               ),

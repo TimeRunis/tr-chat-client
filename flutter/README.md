@@ -15,7 +15,7 @@
 
 | 目录 | 职责 |
 | --- | --- |
-| [lib/ui](lib/ui) | 通用组件、主题和动画 |
+| [lib/ui](lib/ui) | 聊天业务组件（气泡、输入区、媒体网格、窗口框架等）；通用组件、主题和动效由 [tr_flutter_ui](https://github.com/TimeRunis/tr-flutter-ui) 提供 |
 | [lib/features](lib/features) | 业务页面与交互 |
 | [lib/application](lib/application) | 会话状态、消息收发和应用生命周期 |
 | [lib/domain](lib/domain) | 领域模型、权限与消息时间线 |

@@ -1,7 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-
-import 'theme.dart';
-import 'motion.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 const _move = Interval(0, .66, curve: Curves.easeOutCubic);
 

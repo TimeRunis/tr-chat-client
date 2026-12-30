@@ -58,3 +58,34 @@ class MentionQueue {
     }
   }
 }
+
+/// Unread replies to the current user's messages. This uses the same local
+/// reminder behavior as mentions while keeping the reply target out of the
+/// conversation preview text.
+class ReplyQueue {
+  final _items = SplayTreeMap<int, Message>();
+  int scannedThrough = 0;
+
+  Message? after(int seq) {
+    final key = _items.firstKeyAfter(seq);
+    return key == null ? null : _items[key];
+  }
+
+  void discardRead(int read) => _items.removeWhere((seq, _) => seq <= read);
+
+  void track(Conversation room, Person me, Message item, {int? read}) {
+    if (item.roomId != room.id || item.seq < room.visibleFrom) return;
+    final old = _items[item.seq];
+    final quote = item.replyTo;
+    if (old == null && item.seq <= (read ?? room.read)) return;
+    if (old != null && old.changeSeq > item.changeSeq) return;
+    if (item.sender == me.id ||
+        item.recalled ||
+        quote == null ||
+        quote.sender != me.id) {
+      _items.remove(item.seq);
+    } else {
+      _items[item.seq] = item;
+    }
+  }
+}

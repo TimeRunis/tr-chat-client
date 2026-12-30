@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
-import 'theme.dart';
-export 'theme.dart' show readableOn, readableAccent;
+export 'package:tr_flutter_ui/tr_flutter_ui.dart'
+    show readableOn, readableAccent;
 
 enum ChatColor {
   canvas('应用背景'),
@@ -15,61 +16,24 @@ enum ChatColor {
   String key(String preset) => '$preset.$name';
 }
 
+/// Resolves the per-account preset values and delegates to the framework
+/// theme. `trTheme` reproduces the former primary-fill branch (readable
+/// accent, soft containers, hover/focus/selection/badge/input themes); the
+/// custom-preset defaults live here.
 ThemeData chatTheme(String preset, Map<String, int> values) {
   final background =
       values[ChatColor.canvas.key(preset)] ??
       (preset == 'custom' ? 0xffe8f0ed : null);
   final canvas = background == null ? null : Color(background);
-  final ui = Palette(
-    canvas == null ? preset == 'dark' : readableOn(canvas) == Colors.white,
-    canvas,
-  );
-  final base = ui.theme;
   final value =
       values[ChatColor.accent.key(preset)] ??
       (preset == 'custom' ? 0xff23735e : null);
-  if (value == null) return base;
-  final fill = Color(value);
-  final onFill = readableOn(fill);
-  final accent = readableAccent(fill, ui.canvas);
-  final soft = Color.alphaBlend(
-    accent.withValues(alpha: ui.dark ? .21 : .12),
-    ui.canvas,
-  );
-  return base.copyWith(
-    colorScheme: base.colorScheme.copyWith(
-      primary: accent,
-      onPrimary: readableOn(accent),
-      secondary: accent,
-      onSecondary: readableOn(accent),
-      secondaryContainer: soft,
-      onSecondaryContainer: accent,
-      primaryContainer: soft,
-      onPrimaryContainer: accent,
-    ),
-    hoverColor: accent.withValues(alpha: .08),
-    focusColor: accent.withValues(alpha: .12),
-    textSelectionTheme: TextSelectionThemeData(
-      cursorColor: accent,
-      selectionHandleColor: accent,
-      selectionColor: accent.withValues(alpha: .26),
-    ),
-    badgeTheme: BadgeThemeData(
-      backgroundColor: accent,
-      textColor: readableOn(accent),
-    ),
-    inputDecorationTheme: base.inputDecorationTheme.copyWith(
-      focusedBorder: OutlineInputBorder(
-        borderSide: BorderSide(color: accent, width: 1.4),
-        borderRadius: BorderRadius.circular(13),
-      ),
-      prefixIconColor: accent,
-    ),
-    filledButtonTheme: FilledButtonThemeData(
-      style: base.filledButtonTheme.style?.merge(
-        FilledButton.styleFrom(backgroundColor: fill, foregroundColor: onFill),
-      ),
-    ),
+  return trTheme(
+    dark: canvas == null
+        ? preset == 'dark'
+        : readableOn(canvas) == Colors.white,
+    background: canvas,
+    primary: value == null ? null : Color(value),
   );
 }
 

@@ -57,6 +57,59 @@ void main() {
     },
   );
 
+  test('private chats ignore @ reminders and retain a dismissed-read jump', () {
+    final t = repo.rooms['2']!;
+    expect(t.unreadJumpSeq, 1);
+    expect(t.unreadJumpCount, 1);
+    final privateMessage = Message(
+      'private-2',
+      '2',
+      '2',
+      'c-private-2',
+      '@林一 请看一下',
+      DateTime.now(),
+      2,
+    );
+    repo.accept(t, privateMessage);
+    expect(t.mentions.items, isEmpty);
+
+    t.replaceSummary(
+      Conversation.fromJson({
+        ...t.room.header,
+        'latestSeq': '2',
+        'readSeq': '2',
+        'unreadCount': '0',
+        'lastMessage': privateMessage.toJson(),
+        'lastActivityAt': DateTime.now().toIso8601String(),
+      }),
+    );
+    expect(t.room.unread, 0);
+    expect(t.unreadJumpSeq, 1);
+
+    t.dismissUnreadJump();
+    final next = Message(
+      'private-3',
+      '2',
+      '2',
+      'c-private-3',
+      '新消息',
+      DateTime.now(),
+      3,
+    );
+    t.replaceSummary(
+      Conversation.fromJson({
+        ...t.room.header,
+        'latestSeq': '3',
+        'readSeq': '2',
+        'unreadCount': '1',
+        'lastMessage': next.toJson(),
+        'lastActivityAt': DateTime.now().toIso8601String(),
+      }),
+    );
+    expect(t.unreadJumpSeq, 3);
+    expect(t.unreadJumpCount, 1);
+  });
+
   test('server address and proxy prefix', () {
     expect(
       parseServer(' https://example.org/chat/ ').toString(),

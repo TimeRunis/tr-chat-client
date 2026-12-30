@@ -1,9 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../domain/models.dart';
-import '../../ui/controls.dart';
-import '../../ui/theme.dart';
 import '../chat/chat_avatar.dart';
 
 class InviteFriend extends StatelessWidget {
@@ -23,7 +22,7 @@ class InviteFriend extends StatelessWidget {
           t.room.peer!,
     ]..sort((a, b) => a.name.compareTo(b.name));
     var query = '';
-    final choice = await showPanel<Person>(
+    final choice = await showTrPanel<Person>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, update) {
@@ -34,7 +33,7 @@ class InviteFriend extends StatelessWidget {
                     p.id.contains(query),
               )
               .toList();
-          return PanelDialog(
+          return TrPanelDialog(
             '选择好友',
             Column(
               mainAxisSize: MainAxisSize.min,
@@ -48,7 +47,7 @@ class InviteFriend extends StatelessWidget {
                 if (matches.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),
-                    child: Text(
+                    child: TrText(
                       friends.isEmpty ? '暂无可邀请的好友' : '未找到好友',
                       style: context.ui.caption,
                     ),
@@ -63,7 +62,7 @@ class InviteFriend extends StatelessWidget {
                       itemCount: matches.length,
                       itemBuilder: (_, i) {
                         final p = matches[i];
-                        return ListTile(
+                        return TrRow(
                           leading: ChatAvatar(
                             chat,
                             p.name,
@@ -92,7 +91,7 @@ class InviteFriend extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => PanelAnchor(
+  Widget build(BuildContext context) => TrPanelAnchor(
     builder: (source) => TextButton(
       onPressed: select == null ? null : () => _choose(source),
       child: const Text('从好友中选择'),

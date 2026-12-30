@@ -16,7 +16,7 @@ import 'package:tr_chat/features/chat/thumbnail.dart';
 import 'package:tr_chat/features/conversations/workspace.dart';
 import 'package:tr_chat/ui/file_card.dart';
 import 'package:tr_chat/ui/media_bubble.dart';
-import 'package:tr_chat/ui/theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import 'support/fixtures.dart';
 
@@ -98,7 +98,7 @@ void main() {
     addTearDown(chat.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        theme: const Palette(false).theme,
+        theme: trTheme(),
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh', 'CN')],
         home: Workspace(chat, logout: () {}),

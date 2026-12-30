@@ -6,7 +6,8 @@ import 'package:tr_chat/data/device_store.dart';
 import 'package:tr_chat/domain/models.dart';
 import 'package:tr_chat/domain/timeline.dart';
 import 'package:tr_chat/features/groups/group_files.dart';
-import 'package:tr_chat/ui/theme.dart';
+import 'package:tr_chat/ui/file_list_row.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import 'support/fixtures.dart';
 
@@ -76,21 +77,37 @@ void main() {
         );
         await tester.pumpWidget(
           MaterialApp(
-            theme: const Palette(false).theme,
-            home: GroupFiles(
-              chat,
-              room,
-              initialCategory: category,
-              locate: (_, _, _) {},
+            theme: trTheme(),
+            home: TrAdaptiveScope(
+              spacingScale: 1.25,
+              child: GroupFiles(
+                chat,
+                room,
+                initialCategory: category,
+                locate: (_, _, _) {},
+              ),
             ),
           ),
         );
         await tester.pumpAndSettle();
         expect(chat.cursors, [null, 'first']);
         expect(find.text('加载更多'), findsNothing);
+        expect(find.byType(Divider), findsNothing);
+        final tabs = tester.getRect(find.byType(TrTabs));
+        final first = tester.getRect(find.byKey(const ValueKey('1')));
+        expect(first.top - tabs.bottom, closeTo(12 * 1.25, .01));
+        expect(first.left, closeTo(tabs.left, .01));
         if (category == FileCategory.image) {
           await tester.tap(find.byTooltip('切换为列表'));
           await tester.pumpAndSettle();
+        }
+        if (category != FileCategory.video) {
+          final rows = find.byType(FileListRow);
+          final one = tester.getRect(rows.first);
+          final two = tester.getRect(rows.at(1));
+          expect(one.top - tabs.bottom, closeTo(12 * 1.25, .01));
+          expect(two.top - one.bottom, closeTo(12 * 1.25, .01));
+          expect(one.right, closeTo(tabs.right, .01));
         }
         final view = tester.widget<CustomScrollView>(
           find.byType(CustomScrollView),

@@ -1,13 +1,10 @@
 import 'dart:io';
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/message_alerts.dart';
 import '../../domain/alerts.dart';
-import '../../ui/controls.dart';
-import '../../ui/menu_row.dart';
-import '../../ui/theme.dart';
 import 'notification_guide.dart';
 
 class NotificationSettings extends StatefulWidget {
@@ -50,31 +47,28 @@ class _NotificationSettingsState extends State<NotificationSettings> {
     bool value,
     ValueChanged<bool> update, {
     String? hint,
-  }) => SwitchListTile(
-    contentPadding: EdgeInsets.zero,
-    title: Text(text, style: const TextStyle(fontSize: 14)),
-    subtitle: hint == null ? null : Text(hint, style: context.ui.caption),
+  }) => TrSwitch(
+    text,
+    subtitle: hint,
     value: value,
     onChanged: busy ? null : (v) => setState(() => update(v)),
   );
 
   @override
-  Widget build(BuildContext context) => PanelDialog(
+  Widget build(BuildContext context) => TrPanelDialog(
     '消息通知',
-    Column(
+    TrColumn(
+      padding: EdgeInsets.zero,
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DropdownButtonFormField<AlertMode>(
-          initialValue: mode,
-          decoration: const InputDecoration(labelText: '推送方式'),
-          items: [
-            for (final item in AlertMode.values)
-              DropdownMenuItem(value: item, child: Text(item.label)),
-          ],
-          onChanged: busy ? null : (v) => setState(() => mode = v!),
+        TrText('推送方式', style: context.ui.title),
+        TrSelect<AlertMode>(
+          value: mode,
+          options: {for (final item in AlertMode.values) item: item.label},
+          onChanged: busy ? null : (v) => setState(() => mode = v),
         ),
-        const SizedBox(height: 10),
-        Text(switch (mode) {
+        TrText(switch (mode) {
           AlertMode.off => '关闭后仍会保留会话未读数。',
           AlertMode.inApp =>
             Platform.isAndroid && background
@@ -83,19 +77,20 @@ class _NotificationSettingsState extends State<NotificationSettings> {
           AlertMode.system => '通过系统通知中心提醒，声音和振动遵循系统设置。',
           AlertMode.silent => '发送到系统通知中心，不主动播放提示音或振动。',
         }, style: context.ui.caption),
-        if (Platform.isAndroid) ...[
-          const SizedBox(height: 12),
-          PanelAnchor(
+        if (Platform.isAndroid)
+          TrPanelAnchor(
             builder: (source) => Material(
               color: context.ui.soft,
-              borderRadius: BorderRadius.circular(12),
-              child: MenuRow(
+              borderRadius: BorderRadius.circular(
+                context.trAdaptive.componentSize(12),
+              ),
+              child: TrMenuRow(
                 '通知设置引导',
-                leading: const Icon(LucideIcons.bell, size: 18),
-                trailing: const Icon(LucideIcons.chevronRight, size: 16),
-                subtitle: Text('锁屏、悬浮通知和后台用电', style: context.ui.caption),
+                leading: const TrIcon(LucideIcons.bell, size: 18),
+                trailing: const TrIcon(LucideIcons.chevronRight, size: 16),
+                subtitle: TrText('锁屏、悬浮通知和后台用电', style: context.ui.caption),
                 enabled: !busy,
-                onTap: () => showPanel<void>(
+                onTap: () => showTrPanel<void>(
                   context: source,
                   builder: (_) => NotificationGuide(
                     mode: mode,
@@ -106,7 +101,6 @@ class _NotificationSettingsState extends State<NotificationSettings> {
               ),
             ),
           ),
-        ],
         if (mode != AlertMode.off) ...[
           option('私聊消息', direct, (v) => direct = v),
           option('群聊消息', groups, (v) => groups = v),
@@ -123,12 +117,8 @@ class _NotificationSettingsState extends State<NotificationSettings> {
                   : '窗口最小化或切换到其他应用时继续接收。关闭程序后停止。',
             ),
         ],
-        if (widget.alerts.warning case final message?) ErrorLine(message),
-        const SizedBox(height: 14),
-        FilledButton(
-          onPressed: busy ? null : save,
-          child: busy ? const Busy() : const Text('保存'),
-        ),
+        if (widget.alerts.warning case final message?) TrErrorLine(message),
+        TrButton('保存', onPressed: save, loading: busy),
       ],
     ),
   );

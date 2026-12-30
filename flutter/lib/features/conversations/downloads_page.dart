@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../application/offline_downloads.dart';
@@ -12,12 +12,12 @@ import '../../domain/downloads.dart';
 import '../../domain/file_size.dart';
 import '../../domain/models.dart';
 import '../../domain/offline_download.dart';
-import '../../ui/controls.dart';
 import '../../ui/conversation_transition.dart';
 import '../../ui/file_list_row.dart';
-import '../../ui/motion.dart';
-import '../../ui/theme.dart';
+import '../../ui/spaced_sliver_list.dart';
 import '../chat/attachment_view.dart';
+
+import '../../ui/feedback.dart';
 
 Future<void> showDownloads(
   BuildContext context,
@@ -63,7 +63,7 @@ class DownloadShortcut extends StatelessWidget {
     builder: (context, _) {
       if (queue.isEmpty) {
         final activeOffline = offline.active.isNotEmpty;
-        return PanelAnchor(
+        return TrPanelAnchor(
           builder: (source) => IconButton(
             tooltip: '查看下载任务',
             onPressed: () => onOpen(source),
@@ -81,8 +81,9 @@ class DownloadShortcut extends StatelessWidget {
         );
       }
       final summary = queue.summary;
+      final paused = summary.active == 0 && summary.waiting == 0;
       final color = context.highlight;
-      return PanelAnchor(
+      return TrPanelAnchor(
         builder: (source) => IconButton(
           tooltip: '查看下载进度',
           onPressed: () => onOpen(source),
@@ -93,7 +94,9 @@ class DownloadShortcut extends StatelessWidget {
               children: [
                 Positioned.fill(
                   child: CircularProgressIndicator(
-                    value: summary.total == 0 ? null : summary.fraction,
+                    value: !paused && summary.total == 0
+                        ? null
+                        : summary.fraction,
                     color: color,
                     backgroundColor: color.withValues(alpha: .22),
                     strokeWidth: 2,
@@ -101,9 +104,7 @@ class DownloadShortcut extends StatelessWidget {
                   ),
                 ),
                 Icon(
-                  summary.active + summary.waiting == 0
-                      ? LucideIcons.pause
-                      : LucideIcons.arrowDown,
+                  paused ? LucideIcons.pause : LucideIcons.arrowDown,
                   size: 14,
                   color: color,
                 ),
@@ -136,7 +137,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(chat.offlineDownloads.refresh());
+    // The shortcut on the route underneath is still building. Only notify it
+    // when the initial request has finished.
+    unawaited(chat.offlineDownloads.refresh(quiet: true));
     poll = Timer.periodic(
       const Duration(seconds: 4),
       (_) => unawaited(chat.offlineDownloads.refresh(quiet: true)),
@@ -172,7 +175,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                 icon: const Icon(LucideIcons.ellipsis),
                 onSelected: (action) async {
                   if (action == DownloadAction.cancel &&
-                      !await confirm(
+                      !await showTrConfirm(
                         context,
                         '取消全部下载？',
                         '将移除所有下载任务，已缓存的内容会保留。',
@@ -209,15 +212,13 @@ class _DownloadsPageState extends State<DownloadsPage> {
             constraints: const BoxConstraints(maxWidth: 760),
             child: ListenableBuilder(
               listenable: Listenable.merge([queue, chat.offlineDownloads]),
-              builder: (context, _) => Column(
+              builder: (context, _) => TrColumn(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                    child: Tabs(
-                      const ['消息下载', '文件下载', '离线下载'],
-                      tab,
-                      (value) => setState(() => tab = value),
-                    ),
+                  TrTabs(
+                    const ['消息下载', '文件下载', '离线下载'],
+                    tab,
+                    (value) => setState(() => tab = value),
                   ),
                   Expanded(
                     child: switch (tab) {
@@ -236,58 +237,45 @@ class _DownloadsPageState extends State<DownloadsPage> {
   }
 
   Widget _mediaList() => mediaQueue.isEmpty
-      ? const EmptyView('没有正在下载的图片', icon: LucideIcons.image)
-      : CustomScrollView(
-          slivers: [
-            _section('图片与视频缩略图、图片原图', mediaQueue),
-            const SliverToBoxAdapter(child: SizedBox(height: 24)),
-          ],
+      ? const TrEmptyView('没有正在下载的图片', icon: LucideIcons.image)
+      : TrFastScrollView(
+          key: const PageStorageKey('message-downloads'),
+          slivers: [_section('图片与视频缩略图、图片原图', mediaQueue)],
         );
 
   Widget _filesList() {
     final history = cache.downloadedFiles;
-    if (!queue.active.any((item) => !item.file.image) &&
-        !queue.waiting.any((item) => !item.file.image) &&
-        !queue.paused.any((item) => !item.file.image) &&
-        history.isEmpty) {
-      return const EmptyView('没有下载文件', icon: LucideIcons.fileDown);
+    final active = queue.active.where((item) => !item.file.image).toList();
+    final waiting = queue.waiting.where((item) => !item.file.image).toList();
+    final paused = queue.paused.where((item) => !item.file.image).toList();
+    final sections = [
+      if (active.isNotEmpty) _section('正在下载', active),
+      if (waiting.isNotEmpty) _section('等待中', waiting, waiting: true),
+      if (paused.isNotEmpty) _section('已暂停', paused, paused: true),
+      if (history.isNotEmpty) _historySection(history),
+    ];
+    if (sections.isEmpty) {
+      return const TrEmptyView('没有下载文件', icon: LucideIcons.fileDown);
     }
-    return CustomScrollView(
+    return TrFastScrollView(
+      key: const PageStorageKey('file-downloads'),
       slivers: [
-        if (queue.active.any((item) => !item.file.image))
-          _section(
-            '正在下载',
-            queue.active.where((item) => !item.file.image).toList(),
+        for (final (index, section) in sections.indexed)
+          SliverPadding(
+            padding: EdgeInsets.only(
+              top: index == 0 ? 0 : context.trAdaptive.space(12),
+            ),
+            sliver: section,
           ),
-        if (queue.waiting.any((item) => !item.file.image))
-          _section(
-            '等待中',
-            queue.waiting.where((item) => !item.file.image).toList(),
-            waiting: true,
-          ),
-        if (queue.paused.any((item) => !item.file.image))
-          _section(
-            '已暂停',
-            queue.paused.where((item) => !item.file.image).toList(),
-            paused: true,
-          ),
-        if (history.isNotEmpty) _historySection(history),
-        const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ],
     );
   }
 
-  Widget _historySection(List<Json> rows) => SliverList.builder(
+  Widget _historySection(List<Json> rows) => SpacedSliverList(
     itemCount: rows.length + 1,
     itemBuilder: (context, index) {
       if (index == 0) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-          child: Text(
-            '已下载 · ${rows.length}',
-            style: context.ui.caption.copyWith(fontWeight: FontWeight.w600),
-          ),
-        );
+        return _sectionTitle('已下载', rows.length);
       }
       final row = rows[index - 1];
       final file = Attachment.fromJson(row['file'] as Json);
@@ -305,7 +293,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
           overflow: TextOverflow.ellipsis,
         ),
         onTap: () => openRecord(row),
-        trailing: ToolButton(
+        trailing: TrToolButton(
           LucideIcons.trash2,
           '删除记录',
           () => removeRecord(row),
@@ -321,8 +309,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
       final file = Attachment.fromJson(row['file'] as Json);
       final timeline = chat.repo.rooms[room.id];
       if (timeline == null || timeline.room.membership != room.membership) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('对应会话记录不可用')));
+        showFeedback(context, '对应会话记录不可用');
         return;
       }
       await Navigator.push<void>(
@@ -334,8 +321,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
       );
     } on Object {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('无法打开已下载文件')));
+        showFeedback(context, '无法打开已下载文件');
       }
     }
   }
@@ -350,8 +336,8 @@ class _DownloadsPageState extends State<DownloadsPage> {
     builder: (context, _) {
       final tasks = chat.offlineDownloads.items;
       if (tasks.isEmpty) {
-        if (chat.offlineDownloads.loading) return const Busy();
-        return EmptyView(
+        if (chat.offlineDownloads.loading) return const TrBusy();
+        return TrEmptyView(
           chat.offlineDownloads.error ?? '暂无离线下载任务',
           icon: LucideIcons.cloudDownload,
           action: chat.offlineDownloads.error == null
@@ -372,33 +358,37 @@ class _DownloadsPageState extends State<DownloadsPage> {
             }
             return false;
           },
-          child: ListView.builder(
+          child: TrFastScrollView(
             controller: offlineScroll,
-            itemCount:
-                tasks.length +
-                (chat.offlineDownloads.hasMore ||
-                        chat.offlineDownloads.loadingMore ||
-                        chat.offlineDownloads.error != null
-                    ? 1
-                    : 0),
-            itemBuilder: (context, index) {
-              if (index == tasks.length) {
-                return Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: chat.offlineDownloads.loadingMore
-                      ? const Busy()
-                      : chat.offlineDownloads.error != null
-                      ? TextButton(
-                          onPressed: chat.offlineDownloads.loadMore,
-                          child: Text(
-                            '加载失败，点击重试：${chat.offlineDownloads.error}',
-                          ),
-                        )
-                      : const Busy(),
-                );
-              }
-              return _offlineRow(tasks[index]);
-            },
+            slivers: [
+              SpacedSliverList(
+                itemCount:
+                    tasks.length +
+                    (chat.offlineDownloads.hasMore ||
+                            chat.offlineDownloads.loadingMore ||
+                            chat.offlineDownloads.error != null
+                        ? 1
+                        : 0),
+                itemBuilder: (context, index) {
+                  if (index == tasks.length) {
+                    return Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: chat.offlineDownloads.loadingMore
+                          ? const TrBusy()
+                          : chat.offlineDownloads.error != null
+                          ? TextButton(
+                              onPressed: chat.offlineDownloads.loadMore,
+                              child: Text(
+                                '加载失败，点击重试：${chat.offlineDownloads.error}',
+                              ),
+                            )
+                          : const TrBusy(),
+                    );
+                  }
+                  return _offlineRow(tasks[index]);
+                },
+              ),
+            ],
           ),
         ),
       );
@@ -415,7 +405,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
         : task.state == 'cancelled'
         ? context.ui.muted
         : context.highlight;
-    return ListTile(
+    return TrRow(
       leading: Icon(
         task.mediaType.startsWith('video/')
             ? LucideIcons.fileVideo
@@ -471,7 +461,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
               color: color,
             ),
           if (task.cancellable)
-            ToolButton(
+            TrToolButton(
               chat.offlineDownloads.cancelling(task.id)
                   ? LucideIcons.loaderCircle
                   : LucideIcons.x,
@@ -487,7 +477,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
   }
 
   Future<void> cancelOfflineTask(OfflineDownload task) async {
-    if (!await confirm(
+    if (!await showTrConfirm(
       context,
       '取消离线下载？',
       '将停止“${task.name.isEmpty ? task.sourceHost : task.name}”的下载。进入上传阶段后无法取消。',
@@ -499,34 +489,34 @@ class _DownloadsPageState extends State<DownloadsPage> {
       await chat.offlineDownloads.cancel(task.id);
     } on ChatError catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
+        showFeedback(context, e.message);
       }
       unawaited(chat.offlineDownloads.refresh(quiet: true));
     } on Exception {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('取消失败，请刷新任务状态后重试')));
+        showFeedback(context, '取消失败，请刷新任务状态后重试');
       }
     }
   }
+
+  Widget _sectionTitle(String label, int count) => Padding(
+    padding: EdgeInsets.symmetric(horizontal: context.trAdaptive.space(12)),
+    child: Text(
+      '$label · $count',
+      style: context.ui.caption.copyWith(fontWeight: FontWeight.w600),
+    ),
+  );
 
   Widget _section(
     String label,
     List<DownloadItem> items, {
     bool paused = false,
     bool waiting = false,
-  }) => SliverList.builder(
+  }) => SpacedSliverList(
     itemCount: items.length + 1,
     itemBuilder: (context, index) {
       if (index == 0) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-          child: Text(
-            '$label · ${items.length}',
-            style: context.ui.caption.copyWith(fontWeight: FontWeight.w600),
-          ),
-        );
+        return _sectionTitle(label, items.length);
       }
       final item = items[index - 1];
       final file = item.file;
@@ -587,7 +577,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (!item.thumbnail) ...[
-              ToolButton(
+              TrToolButton(
                 paused ? LucideIcons.play : LucideIcons.pause,
                 paused ? '继续下载' : '暂停下载',
                 () => queue.manage(
@@ -596,7 +586,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                 ),
                 size: 17,
               ),
-              ToolButton(
+              TrToolButton(
                 LucideIcons.x,
                 '取消下载',
                 () => queue.manage(DownloadAction.cancel, item),

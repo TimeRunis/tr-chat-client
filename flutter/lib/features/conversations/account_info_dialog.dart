@@ -1,17 +1,16 @@
 import 'dart:typed_data';
 import 'dart:convert';
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../application/windows_file_drop.dart';
 import '../../data/chat_api.dart';
-import '../../ui/controls.dart';
-import '../../ui/password_field.dart';
-import '../../ui/theme.dart';
 import '../chat/media_picker.dart';
 import '../chat/chat_avatar.dart';
+
+import '../../ui/feedback.dart';
 
 class AccountInfoDialog extends StatefulWidget {
   const AccountInfoDialog(this.chat, {super.key});
@@ -59,7 +58,8 @@ class _AccountInfoDialogState extends State<AccountInfoDialog> {
 
   Future<void> save() async {
     if (busy) return;
-    if (remove && !await confirm(context, '删除当前头像？', '保存后将恢复默认头像。', '删除头像')) {
+    if (remove &&
+        !await showTrConfirm(context, '删除当前头像？', '保存后将恢复默认头像。', '删除头像')) {
       return;
     }
     if (!mounted) return;
@@ -105,8 +105,7 @@ class _AccountInfoDialogState extends State<AccountInfoDialog> {
       confirmPassword.clear();
       if (mounted) {
         setState(() {});
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('密码已修改')));
+        showFeedback(context, '密码已修改');
       }
     } on ChatError catch (e) {
       if (mounted) setState(() => passwordError = e.message);
@@ -118,12 +117,12 @@ class _AccountInfoDialogState extends State<AccountInfoDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => PanelDialog(
+  Widget build(BuildContext context) => TrPanelDialog(
     '账号信息',
     Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('个人资料', style: context.ui.title),
+        TrText('个人资料', style: context.ui.title),
         const SizedBox(height: 12),
         Center(
           child: AvatarDropTarget(
@@ -134,7 +133,7 @@ class _AccountInfoDialogState extends State<AccountInfoDialog> {
               child: Stack(
                 children: [
                   if (selected != null || remove)
-                    Avatar(
+                    TrAvatar(
                       name,
                       size: 96,
                       image: selected == null ? null : MemoryImage(selected!),
@@ -187,7 +186,7 @@ class _AccountInfoDialogState extends State<AccountInfoDialog> {
           ],
         ),
         if (selected != null)
-          Text(
+          TrText(
             '保存后使用裁切后的头像',
             textAlign: TextAlign.center,
             style: context.ui.caption,
@@ -200,49 +199,49 @@ class _AccountInfoDialogState extends State<AccountInfoDialog> {
           onFieldSubmitted: (_) => save(),
           decoration: const InputDecoration(labelText: '昵称'),
         ),
-        if (error != null) ErrorLine(error!),
+        if (error != null) TrErrorLine(error!),
         const SizedBox(height: 20),
         FilledButton(
           onPressed: busy ? null : save,
-          child: busy ? const Busy() : const Text('保存'),
+          child: busy ? const TrBusy() : const Text('保存'),
         ),
         const SizedBox(height: 24),
-        Text('修改密码', style: context.ui.title),
+        TrText('修改密码', style: context.ui.title),
         const SizedBox(height: 6),
-        PasswordField(
+        TrPasswordField(
           controller: currentPassword,
           enabled: !passwordBusy,
           onSubmit: changePassword,
           next: true,
-          label: '旧密码',
+          hint: '旧密码',
         ),
         const SizedBox(height: 10),
-        PasswordField(
+        TrPasswordField(
           controller: newPassword,
           enabled: !passwordBusy,
           onSubmit: changePassword,
           newPassword: true,
           next: true,
-          label: '新密码',
+          hint: '新密码',
         ),
         const SizedBox(height: 10),
-        PasswordField(
+        TrPasswordField(
           controller: confirmPassword,
           enabled: !passwordBusy,
           onSubmit: changePassword,
           newPassword: true,
-          label: '再次输入新密码',
+          hint: '再次输入新密码',
         ),
         if (passwordError != null) ...[
           const SizedBox(height: 10),
-          ErrorLine(passwordError!),
+          TrErrorLine(passwordError!),
         ],
         const SizedBox(height: 8),
-        Text('修改成功后，其他设备会退出登录。', style: context.ui.caption),
+        TrText('修改成功后，其他设备会退出登录。', style: context.ui.caption),
         const SizedBox(height: 14),
         FilledButton(
           onPressed: passwordBusy ? null : changePassword,
-          child: passwordBusy ? const Busy() : const Text('修改密码'),
+          child: passwordBusy ? const TrBusy() : const Text('修改密码'),
         ),
       ],
     ),

@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../application/incoming_files.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
 import 'attachment_confirmation.dart';
 import 'recipient_picker.dart';
+
+import '../../ui/feedback.dart';
 
 class IncomingFileHost extends StatefulWidget {
   const IncomingFileHost(
@@ -42,11 +44,10 @@ class _IncomingFileHostState extends State<IncomingFileHost> {
       final inbox = widget.inbox;
       if (chat == null) {
         busy = false;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('登录后选择会话发送文件'),
-            action: SnackBarAction(label: '取消发送', onPressed: inbox.clear),
-          ),
+        showFeedback(
+          context,
+          '登录后选择会话发送文件',
+          action: SnackBarAction(label: '取消发送', onPressed: inbox.clear),
         );
         return;
       }
@@ -65,12 +66,10 @@ class _IncomingFileHostState extends State<IncomingFileHost> {
 
   Future<void> present(ChatController chat, List<String> paths) async {
     if (paths.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('无法读取分享的文件，请检查权限或重新选择文件')));
+      showFeedback(context, '无法读取分享的文件，请检查权限或重新选择文件');
       return;
     }
-    final recipient = await showPanel<Timeline>(
+    final recipient = await showTrPanel<Timeline>(
       context: context,
       builder: (ctx) => RecipientPicker(
         chat,
@@ -81,14 +80,13 @@ class _IncomingFileHostState extends State<IncomingFileHost> {
       ),
     );
     if (!mounted || recipient == null || !chat.canSend(recipient)) return;
-    final original = await showPanel<bool>(
+    final original = await showTrPanel<bool>(
       context: context,
       builder: (_) => AttachmentConfirmation(recipient.room.title, paths),
     );
     if (!mounted || original == null) return;
-    final messenger = ScaffoldMessenger.of(context);
     if (!chat.canSend(recipient)) {
-      messenger.showSnackBar(const SnackBar(content: Text('此会话已无法发送文件')));
+      showFeedback(context, '此会话已无法发送文件');
       return;
     }
     final sent = await sendPaths(

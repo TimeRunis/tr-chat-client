@@ -4,7 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show Uint8List;
 import 'package:material_ui/material_ui.dart';
 
-import 'theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 /// The native tool window owns hit testing and paints the hover background
 /// behind this transparent content. Keep the hit areas in tray_panel.h in sync.

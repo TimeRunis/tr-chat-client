@@ -1,15 +1,15 @@
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../application/external_share.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
 import '../../ui/file_card.dart';
-import '../../ui/theme.dart';
 import 'recipient_picker.dart';
+
+import '../../ui/feedback.dart';
 
 Future<void> showForwardMessage(
   BuildContext context,
@@ -17,8 +17,7 @@ Future<void> showForwardMessage(
   Timeline source,
   ForwardSource message,
 ) async {
-  final messenger = ScaffoldMessenger.of(context);
-  final target = await showPanel<Timeline>(
+  final target = await showTrPanel<Timeline>(
     context: context,
     builder: (_) => _ForwardMessage(chat, source, message),
   );
@@ -31,11 +30,7 @@ Future<void> showForwardMessage(
     feedback = e.message;
   }
   if (chat.closed) return;
-  if (message is GroupFile && messenger.mounted) {
-    messenger.showSnackBar(SnackBar(content: Text(feedback)));
-  } else {
-    chat.inform(feedback);
-  }
+  if (context.mounted) showFeedback(context, feedback);
 }
 
 Future<Timeline?> chooseBatchRecipient(
@@ -43,7 +38,7 @@ Future<Timeline?> chooseBatchRecipient(
   ChatController chat,
   Timeline source,
   List<Message> messages,
-) => showPanel<Timeline>(
+) => showTrPanel<Timeline>(
   context: context,
   builder: (_) =>
       _ForwardMessage(chat, source, messages.first, batch: messages),
@@ -107,11 +102,12 @@ class _ForwardMessageState extends State<_ForwardMessage> {
           .map((m) => chat.forwardError(widget.source, m))
           .whereType<String>()
           .firstOrNull;
-      if (error != null) return PanelDialog('转发', ErrorLine(error));
-      final external = Column(
+      if (error != null) return TrPanelDialog('转发', TrErrorLine(error));
+      final external = TrColumn(
+        padding: EdgeInsets.zero,
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: 8),
           Builder(
             builder: (button) => TextButton.icon(
               onPressed: sharing ? null : () => share(button),
@@ -119,7 +115,7 @@ class _ForwardMessageState extends State<_ForwardMessage> {
               label: Text(sharing ? '正在准备分享…' : '转发到其他应用'),
             ),
           ),
-          if (shareError case final hint?) ErrorLine(hint),
+          if (shareError case final hint?) TrErrorLine(hint),
         ],
       );
       final file = message.file;
@@ -140,13 +136,14 @@ class _ForwardMessageState extends State<_ForwardMessage> {
         );
       }
       final available = chat.canSend(target);
-      return PanelDialog(
+      return TrPanelDialog(
         '确认转发',
-        Column(
+        TrColumn(
+          padding: EdgeInsets.zero,
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             RecipientTile(chat, target),
-            const SizedBox(height: 8),
             if (batch != null)
               Text('将按时间顺序逐条发送 ${batch.length} 条消息')
             else if (file != null)
@@ -177,10 +174,9 @@ class _ForwardMessageState extends State<_ForwardMessage> {
                 widget.source.changedAt(message.seq)?.file?.isInvalid == true)
               Text('附件已失效，将尝试从本机缓存重新上传', style: context.ui.caption),
             if (!available)
-              ErrorLine(
+              TrErrorLine(
                 chat.localOnly ? ChatController.disconnected : '此会话已无法发送消息',
               ),
-            const SizedBox(height: 18),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [

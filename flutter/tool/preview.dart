@@ -13,7 +13,7 @@ import 'package:tr_chat/data/device_store.dart';
 import 'package:tr_chat/data/live_connection.dart' as live;
 import 'package:tr_chat/domain/models.dart';
 import 'package:tr_chat/features/conversations/workspace.dart';
-import 'package:tr_chat/ui/theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../test/support/fixtures.dart';
 
@@ -126,8 +126,8 @@ void main() async {
         debugShowCheckedModeBanner: false,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh', 'CN')],
-        theme: const Palette(false).theme,
-        darkTheme: const Palette(true).theme,
+        theme: trTheme(),
+        darkTheme: trTheme(dark: true),
         themeMode: chat.appearance.mode,
         home: Workspace(chat, logout: () => chat.select(null)),
       ),

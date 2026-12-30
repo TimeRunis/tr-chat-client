@@ -1,21 +1,21 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../application/windows_clipboard.dart';
 import '../../data/chat_api.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
-import '../../ui/controls.dart';
 import '../../ui/bubble_menu.dart';
-import '../../ui/motion.dart';
-import '../../ui/theme.dart';
 import 'forward_message.dart';
+
+import '../../ui/feedback.dart';
 
 enum _Action {
   copy('复制', LucideIcons.copy),
   copyImage('复制图片', LucideIcons.copy),
+  reply('回复', LucideIcons.reply),
   forward('转发', LucideIcons.forward),
   sticker('添加到表情', LucideIcons.smilePlus),
   select('多选', LucideIcons.listChecks),
@@ -28,8 +28,15 @@ enum _Action {
 }
 
 class MessageActions {
-  MessageActions(this.chat, this.timeline, this.message, {this.select});
+  MessageActions(
+    this.chat,
+    this.timeline,
+    this.message, {
+    this.select,
+    this.reply,
+  });
   final ValueChanged<Message>? select;
+  final ValueChanged<Message>? reply;
   final ChatController chat;
   final Timeline timeline;
   final Message message;
@@ -39,6 +46,7 @@ class MessageActions {
     if (message.file?.image == true &&
         Theme.of(context).platform == TargetPlatform.windows)
       _Action.copyImage,
+    if (reply != null) _Action.reply,
     if (chat.forwardError(timeline, message) == null) _Action.forward,
     if (message.file?.image == true &&
         !chat.localOnly &&
@@ -63,7 +71,9 @@ class MessageActions {
           if (action != _Action.copy || !selected)
             _item(action, () {
               state.hideToolbar();
-              if (action == _Action.forward || action == _Action.select) {
+              if (action == _Action.forward ||
+                  action == _Action.select ||
+                  action == _Action.reply) {
                 state.widget.focusNode.unfocus();
               }
               _run(state.context, action);
@@ -101,12 +111,14 @@ class MessageActions {
       case _Action.copyImage:
         if (current.file?.image != true) return;
         try {
-          await copyWindowsImage(chat, timeline, current);
+          await copyWindowsImage(context, chat, timeline, current);
         } catch (e) {
-          if (!chat.closed) {
-            chat.inform(e is ChatError ? e.message : '复制图片失败，请重试');
+          if (!chat.closed && context.mounted) {
+            showFeedback(context, e is ChatError ? e.message : '复制图片失败，请重试');
           }
         }
+      case _Action.reply:
+        reply?.call(current);
       case _Action.forward:
         await showForwardMessage(context, chat, timeline, current);
       case _Action.sticker:
@@ -114,9 +126,14 @@ class MessageActions {
         if (file == null || !file.image) return;
         try {
           await chat.addSticker(file.id);
-          chat.inform('已添加到表情包');
+          if (context.mounted) showFeedback(context, '已添加到表情包');
         } catch (e) {
-          chat.inform(e is ChatError ? e.message : '添加表情失败，请检查存储空间');
+          if (context.mounted) {
+            showFeedback(
+              context,
+              e is ChatError ? e.message : '添加表情失败，请检查存储空间',
+            );
+          }
         }
       case _Action.select:
         select?.call(current);
@@ -129,7 +146,7 @@ class MessageActions {
         );
       case _Action.recall:
         final mine = current.sender == chat.me.id;
-        final agree = await confirm(
+        final agree = await showTrConfirm(
           context,
           '撤回这条消息？',
           current.file != null
@@ -144,8 +161,7 @@ class MessageActions {
           await chat.recallMessage(timeline, current);
         } on ChatError catch (e) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text(e.message)));
+            showFeedback(context, e.message);
           }
         }
     }
@@ -202,7 +218,7 @@ class _EditMessageState extends State<_EditMessage> {
       final invalid =
           !widget.chat.repo.live(widget.timeline) || current.recalled;
       return AlertDialog(
-        title: Text('编辑消息', style: context.ui.title),
+        title: TrText('编辑消息', style: context.ui.title),
         scrollable: true,
         insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
         content: invalid
@@ -245,7 +261,7 @@ class _EditMessageState extends State<_EditMessage> {
                         ),
                       ),
                     ] else if (error != null || widget.chat.localOnly)
-                      ErrorLine(error ?? ChatController.disconnected),
+                      TrErrorLine(error ?? ChatController.disconnected),
                   ],
                 ),
               ),

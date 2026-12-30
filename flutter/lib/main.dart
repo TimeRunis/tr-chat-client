@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import 'application/session_controller.dart';
-import 'application/update_schedule.dart';
 import 'application/incoming_files.dart';
 import 'features/chat/incoming_files.dart';
 import 'application/background_refresh.dart';
@@ -16,8 +16,6 @@ import 'data/windows_update.dart';
 import 'features/conversations/workspace.dart';
 import 'features/login/login_page.dart';
 import 'features/update_dialog.dart';
-import 'ui/controls.dart';
-import 'ui/theme.dart';
 
 void main() {
   if (Platform.isWindows) WindowsUpdate.registerInstance();
@@ -55,7 +53,6 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
     windows: windows,
   );
   final messenger = GlobalKey<ScaffoldMessengerState>();
-  late final loginUpdates = UpdateSchedule(session.store);
   final inbox = IncomingFiles();
   static const connectivity = MethodChannel('tr_chat/connectivity');
 
@@ -128,14 +125,14 @@ class _TrChatState extends State<TrChat> with WidgetsBindingObserver {
         debugShowCheckedModeBanner: false,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('zh', 'CN')],
-        theme: const Palette(false).theme,
-        darkTheme: const Palette(true).theme,
+        theme: trTheme(),
+        darkTheme: trTheme(dark: true),
         themeMode: chat?.appearance.mode ?? ThemeMode.system,
         home: session.restoring
-            ? const Scaffold(body: Busy())
+            ? const Scaffold(body: TrBusy())
             : UpdateCheck(
                 proxy: session.network.proxy,
-                schedule: chat?.updates ?? loginUpdates,
+                schedule: chat?.updates ?? session.updates,
                 child: IncomingFileHost(
                   inbox,
                   chat,

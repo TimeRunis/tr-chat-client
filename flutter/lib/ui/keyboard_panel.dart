@@ -1,8 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-
-import 'motion.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 /// Reserves one shared space below the composer for the keyboard and trays.
 class KeyboardPanel extends StatefulWidget {

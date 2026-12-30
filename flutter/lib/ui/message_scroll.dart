@@ -12,6 +12,7 @@ class MessageList extends StatefulWidget {
     required this.controller,
     required this.count,
     required this.anchorIndex,
+    this.bottomInset = 0,
     required this.itemBuilder,
     required this.older,
     required this.newer,
@@ -20,6 +21,7 @@ class MessageList extends StatefulWidget {
   final ScrollController controller;
   final int count;
   final int? anchorIndex;
+  final double bottomInset;
   final IndexedWidgetBuilder itemBuilder;
   final Widget? older, newer;
 
@@ -92,7 +94,9 @@ class MessageListState extends State<MessageList> {
           anchor: anchor,
           physics: anchored ? const AlwaysScrollableScrollPhysics() : null,
           slivers: [
-            const SliverToBoxAdapter(child: SizedBox(height: 20)),
+            SliverToBoxAdapter(
+              child: SizedBox(height: 20 + widget.bottomInset),
+            ),
             if (widget.newer case final more?) SliverToBoxAdapter(child: more),
             if (anchored)
               SliverList.builder(

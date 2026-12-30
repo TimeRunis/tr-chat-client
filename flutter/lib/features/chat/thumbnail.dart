@@ -1,15 +1,14 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart' show CancelToken;
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import '../../application/chat_controller.dart';
 import '../../data/local_files.dart';
 import '../../data/local_thumbnail.dart';
 import '../../domain/models.dart';
 import '../../domain/timeline.dart';
-import '../../ui/theme.dart';
 import '../../ui/transitions.dart';
 import '../../ui/media_bubble.dart';
 import '../../ui/video_viewer.dart';
@@ -76,9 +75,65 @@ class Thumbnail extends StatefulWidget {
   State<Thumbnail> createState() => _ThumbnailState();
 }
 
+// A timeline belongs to one account and membership. Keep only recent layout
+// hints, leaving the lifetime of decoded images to Flutter's ImageCache.
+class _PreviewHistory {
+  static final _histories = Expando<_PreviewHistory>();
+  final _entries = <(String, bool, bool, bool), _PreviewFrame>{};
+  int? _generation;
+
+  static _PreviewFrame forFile(Thumbnail widget, bool playing) {
+    final t = widget.timeline;
+    final history = _histories[t] ??= _PreviewHistory();
+    final file = widget.file;
+    final generation = widget.chat.repo.cache?.mediaGeneration;
+    if (history._generation != generation) {
+      history._generation = generation;
+      history._entries.clear();
+    }
+    final key = (file.id, file.isAnimated, playing, file.isInvalid);
+    final entries = history._entries;
+    final frame = entries.remove(key) ?? _PreviewFrame();
+    entries[key] = frame;
+    if (entries.length > 1024) entries.remove(entries.keys.first);
+    return frame;
+  }
+}
+
+class _PreviewFrame {
+  Size? naturalSize;
+  double? videoAspectRatio;
+  WeakReference<ImageProvider>? _provider;
+  ImageProvider? get provider => _provider?.target;
+
+  void rememberVideo(double ratio) {
+    naturalSize = null;
+    videoAspectRatio = ratio;
+  }
+
+  void remember(ImageProvider image, {required bool reusable}) {
+    // Listen only for the first decoded frame. Image uses this same stream,
+    // so measuring does not require another file read or codec.
+    final stream = image.resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener((info, _) {
+      videoAspectRatio = null;
+      naturalSize = Size(
+        info.image.width / info.scale,
+        info.image.height / info.scale,
+      );
+      if (reusable) _provider = WeakReference(image);
+      info.dispose();
+      stream.removeListener(listener);
+    }, onError: (_, _) => stream.removeListener(listener));
+    stream.addListener(listener);
+  }
+}
+
 class _ThumbnailState extends State<Thumbnail> {
-  var token = CancelToken();
+  CancelToken? token;
   bool playing = false;
+  late _PreviewFrame preview;
   ImageProvider? image;
   bool missing = false;
   bool localAttempt = false;
@@ -99,7 +154,16 @@ class _ThumbnailState extends State<Thumbnail> {
   @override
   void didUpdateWidget(Thumbnail oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.file.id != widget.file.id ||
+    if (oldWidget.chat != widget.chat) {
+      oldWidget.chat.removeListener(_retryOnline);
+      oldWidget.chat.performance.removeListener(_settings);
+      widget.chat.addListener(_retryOnline);
+      widget.chat.performance.addListener(_settings);
+    }
+    if (oldWidget.chat != widget.chat ||
+        oldWidget.timeline != widget.timeline ||
+        oldWidget.file.id != widget.file.id ||
+        oldWidget.file.isAnimated != widget.file.isAnimated ||
         oldWidget.file.isInvalid != widget.file.isInvalid ||
         oldWidget.file.isSticker != widget.file.isSticker ||
         autoplay != playing) {
@@ -113,11 +177,12 @@ class _ThumbnailState extends State<Thumbnail> {
 
   void _reset() {
     playing = autoplay;
-    token.cancel();
-    token = CancelToken();
-    image = null;
+    token?.cancel();
+    preview = _PreviewHistory.forFile(widget, playing);
+    image = widget.chat.repo.owns(widget.timeline) ? preview.provider : null;
     localVideo = null;
-    load();
+    missing = false;
+    if (image == null) load();
   }
 
   void _retryOnline() {
@@ -131,7 +196,7 @@ class _ThumbnailState extends State<Thumbnail> {
   }
 
   Future<void> load() async {
-    final request = token;
+    final request = token = CancelToken();
     final chat = widget.chat, file = widget.file, t = widget.timeline;
     localAttempt = chat.localOnly;
     missing = false;
@@ -149,10 +214,13 @@ class _ThumbnailState extends State<Thumbnail> {
           original = FileImage(File.fromUri(source));
         }
         if (request.isCancelled || !mounted) return;
-        setState(
-          () =>
-              image = ResizeImage(original, width: 480, allowUpscaling: false),
+        final resized = ResizeImage(
+          original,
+          width: 480,
+          allowUpscaling: false,
         );
+        preview.remember(resized, reusable: true);
+        setState(() => image = resized);
         return;
       } on Exception {
         if (request.isCancelled || !mounted) return;
@@ -161,9 +229,13 @@ class _ThumbnailState extends State<Thumbnail> {
     try {
       final bytes =
           chat.repo.sentPreview(file) ?? await chat.thumbnail(t, file, request);
+      if (request.isCancelled || !mounted) return;
       final data = file.isAnimated ? await firstFrame(bytes) : bytes;
       if (!request.isCancelled && mounted) {
-        setState(() => image = MemoryImage(data));
+        final still = MemoryImage(data);
+        // Retry a failed autoplay request next time instead of pinning a still.
+        preview.remember(still, reusable: !playing);
+        setState(() => image = still);
       }
     } on Exception {
       if (request.isCancelled || !mounted || !chat.repo.owns(t)) return;
@@ -198,6 +270,9 @@ class _ThumbnailState extends State<Thumbnail> {
         final uri = chat.repo.api.playback(file).uri;
         if (uri.isScheme('file')) localVideo = uri;
       }
+      if (image case final fallback?) {
+        preview.remember(fallback, reusable: !playing);
+      }
       setState(() => missing = true);
       _retryOnline();
     }
@@ -207,8 +282,7 @@ class _ThumbnailState extends State<Thumbnail> {
   void dispose() {
     widget.chat.removeListener(_retryOnline);
     widget.chat.performance.removeListener(_settings);
-    token.cancel();
-    image?.evict();
+    token?.cancel();
     super.dispose();
   }
 
@@ -310,32 +384,52 @@ class _ThumbnailState extends State<Thumbnail> {
               errorBuilder: (_, _, _) => icon,
             );
     }
-    Widget placeholder(bool showName) => Container(
-      width: 220,
-      height: 136,
-      color: context.ui.soft,
-      padding: const EdgeInsets.all(10),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          if (!widget.file.video) icon,
-          if (showName)
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: Text(
-                widget.file.name,
-                style: context.ui.caption,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+    Widget placeholder(bool showName) {
+      final content = Container(
+        color: context.ui.soft,
+        padding: const EdgeInsets.all(10),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (!widget.file.video) icon,
+            if (showName)
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: Text(
+                  widget.file.name,
+                  style: context.ui.caption,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-            ),
-        ],
-      ),
-    );
+          ],
+        ),
+      );
+      if (preview.videoAspectRatio case final ratio?) {
+        return AspectRatio(aspectRatio: ratio, child: content);
+      }
+      final natural = preview.naturalSize;
+      if (natural == null) {
+        return SizedBox(width: 220, height: 136, child: content);
+      }
+      // Match RenderImage under the current viewport, including after resize.
+      return LayoutBuilder(
+        builder: (_, bounds) => SizedBox.fromSize(
+          size: bounds.constrainSizeAndAttemptToPreserveAspectRatio(natural),
+          child: content,
+        ),
+      );
+    }
+
     return MediaBubble(
       video: widget.file.video,
       child: localVideo != null
-          ? LocalVideoFrame(localVideo!, fallback: placeholder(true))
+          ? LocalVideoFrame(
+              localVideo!,
+              key: ValueKey(localVideo),
+              fallback: placeholder(true),
+              onAspectRatio: preview.rememberVideo,
+            )
           : image == null
           ? placeholder(missing)
           : Image(

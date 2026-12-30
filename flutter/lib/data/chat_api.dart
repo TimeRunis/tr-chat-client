@@ -160,6 +160,17 @@ class ChatApi {
     }
   }
 
+  Future<List<String>> githubProxies() async {
+    final response = await _request(
+      'GET',
+      '/github-proxies',
+      timeout: const Duration(seconds: 5),
+    );
+    final items = response['items'];
+    if (items is! List) throw const ChatError('更新代理站列表格式不正确');
+    return items.whereType<String>().toList();
+  }
+
   Future<RegistrationMode> registrationMode() async {
     final response = await _request('GET', '/registration');
     return switch (response['mode']) {

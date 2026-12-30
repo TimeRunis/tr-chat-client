@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
-import '../../ui/theme.dart';
 import '../../ui/bubble_menu.dart';
 import '../../domain/mentions.dart';
 
@@ -15,7 +15,7 @@ class Mentions extends MentionMatcher {
   }) {
     Widget menu(BuildContext context, EditableTextState state) =>
         toolbar?.call(context, state) ?? BubbleMenu.selection(state);
-    if (!text.contains(RegExp('[@＠]'))) {
+    if (me.isEmpty || !text.contains(RegExp('[@＠]'))) {
       return SelectableText(text, style: style, contextMenuBuilder: menu);
     }
     final spans = <InlineSpan>[];

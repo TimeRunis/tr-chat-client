@@ -8,12 +8,11 @@ import 'package:tr_chat/data/account_caches.dart';
 import 'package:tr_chat/data/media_library.dart';
 import 'package:tr_chat/data/document_folder.dart';
 import 'package:tr_chat/features/chat/document_picker.dart';
-import 'package:tr_chat/ui/fast_scroll_view.dart';
 import 'package:tr_chat/domain/models.dart';
 import 'package:tr_chat/features/chat/media_picker.dart';
 import 'package:tr_chat/features/conversations/cache_management.dart';
 import 'package:tr_chat/ui/media_tile.dart';
-import 'package:tr_chat/ui/theme.dart';
+import 'package:tr_flutter_ui/tr_flutter_ui.dart';
 
 import 'support/fixtures.dart';
 
@@ -120,10 +119,14 @@ void main() {
   });
 
   Future<void> dragThumb(WidgetTester tester) async {
-    final area = tester.getRect(find.byType(FastScrollView));
+    final area = tester.getRect(find.byType(TrFastScrollView));
     final thumb = tester.widget<RawScrollbar>(find.byType(RawScrollbar));
-    expect(thumb.thumbVisibility, isTrue);
+    expect(thumb.controller, isNotNull);
     expect(thumb.interactive, isTrue);
+    // The framework scrollbar fades out at rest; nudge the list so the thumb
+    // is visible and interactive before grabbing it.
+    await tester.flingFrom(area.center, const Offset(0, -140), 900);
+    await tester.pump();
     final drag = await tester.startGesture(
       area.topRight + const Offset(-9, 25),
     );
@@ -168,6 +171,16 @@ void main() {
     await tester.tap(find.text('打开文件夹'));
     await tester.pumpAndSettle();
     expect(find.text('0.txt'), findsOneWidget);
+    expect(find.byType(Divider), findsNothing);
+    final rows = find.byType(TrRow);
+    final gap = tester.element(rows.first).trAdaptive.space(12);
+    for (var i = 1; i <= 2; i++) {
+      expect(
+        tester.getTopLeft(rows.at(i)).dy -
+            tester.getBottomLeft(rows.at(i - 1)).dy,
+        closeTo(gap, .01),
+      );
+    }
     await dragThumb(tester);
     expect(find.text('0.txt'), findsNothing);
     expect(find.text('系统选择器'), findsOneWidget);
@@ -202,7 +215,7 @@ void main() {
       final accounts = _Accounts();
       await tester.pumpWidget(
         MaterialApp(
-          theme: const Palette(false).theme,
+          theme: trTheme(),
           home: CacheManagement(null, accounts: accounts),
         ),
       );
@@ -273,10 +286,7 @@ void main() {
       addTearDown(tester.view.reset);
       final cache = _Cache();
       await tester.pumpWidget(
-        MaterialApp(
-          theme: const Palette(false).theme,
-          home: CacheManagement(cache),
-        ),
+        MaterialApp(theme: trTheme(), home: CacheManagement(cache)),
       );
       await tester.pumpAndSettle();
       expect(find.text('7.0 KiB'), findsOneWidget);

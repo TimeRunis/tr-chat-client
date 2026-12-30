@@ -38,25 +38,24 @@ class ChatRepository {
       Expando<({String name, List<Person> roster, MentionMatcher matcher})>();
 
   void _track(Timeline t, Message m, {int? read}) {
-    if (!t.mentions.contains(m) &&
-        (m.seq <= (read ?? t.room.read) ||
-            (!m.text.contains('@') && !m.text.contains('＠')))) {
-      return;
+    if (t.room.group &&
+        (t.mentions.contains(m) ||
+            (m.seq > (read ?? t.room.read) &&
+                (m.text.contains('@') || m.text.contains('＠'))))) {
+      var cached = _matchers[t];
+      if (cached == null ||
+          cached.name != me.name ||
+          cached.roster != t.members) {
+        final names = t.members.map((p) => p.name);
+        cached = _matchers[t] = (
+          name: me.name,
+          roster: t.members,
+          matcher: MentionMatcher(me.name, names),
+        );
+      }
+      t.mentions.track(t.room, me, cached.matcher, m, read: read);
     }
-    var cached = _matchers[t];
-    if (cached == null ||
-        cached.name != me.name ||
-        cached.roster != t.members) {
-      final names = t.room.group
-          ? t.members.map((p) => p.name)
-          : [t.room.title];
-      cached = _matchers[t] = (
-        name: me.name,
-        roster: t.members,
-        matcher: MentionMatcher(me.name, names),
-      );
-    }
-    t.mentions.track(t.room, me, cached.matcher, m, read: read);
+    t.replies.track(t.room, me, m, read: read);
   }
 
   void restore() {
@@ -80,6 +79,9 @@ class ChatRepository {
       if (room.group) timeline.members = workspace.members(room);
       rooms[room.id] = timeline;
       for (final m in storage.messages.unreadMentions(timeline.room)) {
+        _track(timeline, m);
+      }
+      for (final m in storage.messages.unreadReplies(timeline.room, me.id)) {
         _track(timeline, m);
       }
       if (legacy) {
@@ -195,6 +197,7 @@ class ChatRepository {
         (old != current ||
             previous?.id != last.id ||
             previous?.changeSeq != last.changeSeq ||
+            previous?.replyTo?.changeSeq != last.replyTo?.changeSeq ||
             (previous != null && last.addsFileHashTo(previous)))) {
       final visible = current.applyVersion(last);
       cache?.messages.put(current.room, [visible]);
@@ -351,6 +354,15 @@ class ChatRepository {
   // On restart, older edits and recalls may only exist on disk. Resolve a
   // delayed push before it can populate the live buffer or the file index.
   Message _applyIncoming(Timeline t, Message m) {
+    final quote = m.replyTo;
+    if (quote != null && t.knownAt(quote.seq) == null) {
+      final stored = cache?.messages.read(
+        t.room,
+        quote.seq,
+        quote.seq,
+      )[quote.seq];
+      m = m.withReply(quote.refreshed(stored));
+    }
     if (!m.recalled &&
         t.changedAt(m.seq) == null &&
         (m.changeSeq > 0 || m.seq <= t.room.latest)) {
@@ -390,6 +402,15 @@ class ChatRepository {
           !t.room.readOnly &&
           item.membership == t.room.membership &&
           !t.pending.contains(item)) {
+        final quote = item.replyTo;
+        if (quote != null && t.knownAt(quote.seq) == null) {
+          final stored = cache?.messages.read(
+            t.room,
+            quote.seq,
+            quote.seq,
+          )[quote.seq];
+          if (stored != null && stored.id == quote.id) t.applyVersion(stored);
+        }
         t.pending.add(item);
       }
     }
@@ -460,7 +481,8 @@ class ChatRepository {
     final room = t.room;
     if (!owns(t) || room.unread == 0) return;
     final read = room.read;
-    var start = max(room.visibleFrom, max(read, t.mentions.scannedThrough) + 1);
+    final scanned = max(t.mentions.scannedThrough, t.replies.scannedThrough);
+    var start = max(room.visibleFrom, max(read, scanned) + 1);
     final generation = cache?.messages.generation;
     while (start <= room.latest &&
         owns(t) &&
@@ -469,6 +491,7 @@ class ChatRepository {
       await _range(t, start, end, backwards: false, scanAfter: read);
       if (generation != cache?.messages.generation) return;
       t.mentions.scannedThrough = end;
+      t.replies.scannedThrough = end;
       start = end + 1;
     }
   }

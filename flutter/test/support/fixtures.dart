@@ -6,6 +6,7 @@ import 'package:tr_chat/data/chat_api.dart';
 import 'package:tr_chat/data/file_api.dart';
 import 'package:tr_chat/data/device_store.dart';
 import 'package:tr_chat/domain/models.dart';
+import 'package:tr_chat/domain/offline_download.dart';
 
 class MemoryStore implements DeviceStore {
   final values = <String, String>{};
@@ -61,6 +62,12 @@ class PreviewApi extends ChatApi {
   }
 
   PreviewApi() : super(Uri.parse('https://example.invalid'));
+  @override
+  Future<({List<OfflineDownload> items, String? next})> offlineDownloads({
+    String? before,
+    int limit = 50,
+  }) async => (items: const <OfflineDownload>[], next: null);
+
   @override
   Future<Never> connect() async => throw const ChatError('离线预览');
   final rows = <Json>[];
@@ -406,6 +413,7 @@ class PreviewApi extends ChatApi {
       item.time,
       page.length + 1,
       file: attachment,
+      replyTo: item.replyTo,
     );
     page.add(sent);
     final row = rows.firstWhere((r) => r['conversationId'] == item.roomId);
